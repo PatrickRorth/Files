@@ -2,9 +2,13 @@
 // the UI in `ui/` calls these commands through Tauri's `invoke`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod broker;
+mod identity;
 mod shell;
 
-use serde::Serialize;
+use broker::Brokers;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, Read};
@@ -13,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type Res<T> = Result<T, String>;
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
     name: String,
@@ -47,7 +51,7 @@ struct Place {
     path: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FolderSize {
     size: u64,
@@ -74,6 +78,16 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static
 }
 
 fn friendly(e: io::Error) -> String {
+    match e.raw_os_error() {
+        Some(1326) => return "The user name or password for this identity is wrong. Fix it in Settings \u{203a} Identities.".into(),
+        Some(1327) | Some(1330) | Some(1331) | Some(1907) => {
+            return "Windows refused this account. It may be disabled, expired, or need a new password.".into()
+        }
+        Some(1311) => return "No sign-in server for this domain can be reached right now.".into(),
+        Some(53) | Some(67) => return "Windows can't find that network location. Check the server and share name.".into(),
+        Some(1219) => return "You're already connected to this server with another user name. Use a tab with that identity instead.".into(),
+        _ => {}
+    }
     match e.kind() {
         io::ErrorKind::PermissionDenied => {
             "Access is denied. You don't have permission to open or change this item.".into()
@@ -252,18 +266,23 @@ fn name_of(p: &Path) -> Res<String> {
 
 /* ---------- listing ---------- */
 
-#[tauri::command]
-async fn list_dir(path: String) -> Res<Vec<Entry>> {
-    blocking(move || {
-        let rd = fs::read_dir(&path).map_err(friendly)?;
-        Ok(rd.flatten().filter_map(|e| make_entry(&e.path())).collect())
-    })
-    .await
+fn op_list_dir(path: &str) -> Res<Vec<Entry>> {
+    let rd = fs::read_dir(path).map_err(friendly)?;
+    Ok(rd.flatten().filter_map(|e| make_entry(&e.path())).collect())
+}
+
+fn op_stat_many(paths: &[String]) -> Vec<Entry> {
+    paths.iter().filter_map(|p| make_entry(Path::new(p))).collect()
 }
 
 #[tauri::command]
-async fn stat_many(paths: Vec<String>) -> Res<Vec<Entry>> {
-    blocking(move || Ok(paths.iter().filter_map(|p| make_entry(Path::new(p))).collect())).await
+async fn list_dir(b: tauri::State<'_, Brokers>, path: String, identity: Option<String>) -> Res<Vec<Entry>> {
+    routed(&b, identity, "list_dir", json!({ "path": path })).await
+}
+
+#[tauri::command]
+async fn stat_many(b: tauri::State<'_, Brokers>, paths: Vec<String>, identity: Option<String>) -> Res<Vec<Entry>> {
+    routed(&b, identity, "stat_many", json!({ "paths": paths })).await
 }
 
 #[tauri::command]
@@ -451,8 +470,7 @@ fn open_terminal(path: String) -> Res<()> {
 
 /* ---------- changing files ---------- */
 
-#[tauri::command]
-fn rename_item(path: String, new_name: String) -> Res<String> {
+fn op_rename(path: String, new_name: String) -> Res<String> {
     check_name(&new_name)?;
     let new_name = new_name.trim().to_string();
     let p = PathBuf::from(&path);
@@ -465,16 +483,14 @@ fn rename_item(path: String, new_name: String) -> Res<String> {
     Ok(lossy(&target))
 }
 
-#[tauri::command]
-fn create_folder(parent: String, name: String) -> Res<String> {
+fn op_create_folder(parent: String, name: String) -> Res<String> {
     check_name(&name)?;
     let target = unique_path(Path::new(&parent), name.trim(), true, false);
     fs::create_dir(&target).map_err(friendly)?;
     Ok(lossy(&target))
 }
 
-#[tauri::command]
-fn create_file(parent: String, name: String) -> Res<String> {
+fn op_create_file(parent: String, name: String) -> Res<String> {
     check_name(&name)?;
     let target = unique_path(Path::new(&parent), name.trim(), false, false);
     fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(friendly)?;
@@ -486,20 +502,15 @@ async fn trash_items(paths: Vec<String>) -> Res<()> {
     blocking(move || trash::delete_all(&paths).map_err(|e| format!("Couldn't move to the Recycle Bin: {e}"))).await
 }
 
-#[tauri::command]
-async fn delete_items(paths: Vec<String>) -> Res<()> {
-    blocking(move || {
-        for p in &paths {
-            remove_any(Path::new(p)).map_err(friendly)?;
-        }
-        Ok(())
-    })
-    .await
+fn op_delete(paths: Vec<String>) -> Res<()> {
+    for p in &paths {
+        remove_any(Path::new(p)).map_err(friendly)?;
+    }
+    Ok(())
 }
 
-#[tauri::command]
-async fn copy_items(paths: Vec<String>, dest: String) -> Res<Vec<String>> {
-    blocking(move || {
+fn op_copy(paths: Vec<String>, dest: String) -> Res<Vec<String>> {
+    {
         let d = PathBuf::from(&dest);
         let mut out = Vec::new();
         for src in &paths {
@@ -513,13 +524,11 @@ async fn copy_items(paths: Vec<String>, dest: String) -> Res<Vec<String>> {
             out.push(lossy(&target));
         }
         Ok(out)
-    })
-    .await
+    }
 }
 
-#[tauri::command]
-async fn move_items(paths: Vec<String>, dest: String) -> Res<Vec<String>> {
-    blocking(move || {
+fn op_move(paths: Vec<String>, dest: String) -> Res<Vec<String>> {
+    {
         let d = PathBuf::from(&dest);
         let mut out = Vec::new();
         for src in &paths {
@@ -544,15 +553,13 @@ async fn move_items(paths: Vec<String>, dest: String) -> Res<Vec<String>> {
             out.push(lossy(&target));
         }
         Ok(out)
-    })
-    .await
+    }
 }
 
 /* ---------- inspecting ---------- */
 
-#[tauri::command]
-async fn read_text(path: String) -> Res<Option<String>> {
-    blocking(move || {
+fn op_read_text(path: String) -> Res<Option<String>> {
+    {
         let f = fs::File::open(&path).map_err(friendly)?;
         let mut buf = Vec::new();
         f.take(64 * 1024).read_to_end(&mut buf).map_err(friendly)?;
@@ -560,13 +567,11 @@ async fn read_text(path: String) -> Res<Option<String>> {
             return Ok(None);
         }
         Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
-    })
-    .await
+    }
 }
 
-#[tauri::command]
-async fn folder_size(path: String) -> Res<FolderSize> {
-    blocking(move || {
+fn op_folder_size(path: String) -> Res<FolderSize> {
+    {
         let start = Instant::now();
         let mut r = FolderSize { size: 0, files: 0, folders: 0, partial: false };
         let mut stack = vec![PathBuf::from(&path)];
@@ -594,13 +599,11 @@ async fn folder_size(path: String) -> Res<FolderSize> {
             }
         }
         Ok(r)
-    })
-    .await
+    }
 }
 
-#[tauri::command]
-async fn search(root: String, query: String, show_hidden: bool) -> Res<Vec<Entry>> {
-    blocking(move || {
+fn op_search(root: String, query: String, show_hidden: bool) -> Res<Vec<Entry>> {
+    {
         const SKIP: [&str; 5] = ["node_modules", ".git", "$recycle.bin", "system volume information", "winsxs"];
         let terms: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
         if terms.is_empty() {
@@ -634,11 +637,173 @@ async fn search(root: String, query: String, show_hidden: bool) -> Res<Vec<Entry
             }
         }
         Ok(out)
+    }
+}
+
+/// Copies a file to a private temporary folder so it can be opened by its app as you, even when only
+/// a saved identity can read the original. The copy is read-only, so edits aren't lost by surprise.
+fn op_fetch_temp(path: String) -> Res<String> {
+    let src = PathBuf::from(&path);
+    let name = name_of(&src)?;
+    if src.is_dir() {
+        return Err("Folders under a saved identity can't be opened outside Files.".into());
+    }
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let dir = std::env::temp_dir().join("Files").join("Opened").join(format!("{stamp:x}"));
+    fs::create_dir_all(&dir).map_err(friendly)?;
+    let target = dir.join(&name);
+    fs::copy(&src, &target).map_err(friendly)?;
+    if let Ok(md) = fs::metadata(&target) {
+        let mut perm = md.permissions();
+        perm.set_readonly(true);
+        let _ = fs::set_permissions(&target, perm);
+    }
+    Ok(lossy(&target))
+}
+
+/* ---------- routing: run here, or as a saved identity in its helper process ---------- */
+
+fn to_json<T: Serialize>(r: Res<T>) -> Res<Value> {
+    r.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// Runs one file operation in this process. The identity helper (`broker.rs`) calls this too.
+pub fn exec_op(op: &str, a: &Value) -> Res<Value> {
+    let s = |k: &str| a.get(k).and_then(Value::as_str).map(String::from).ok_or_else(|| format!("Missing {k}."));
+    let list = |k: &str| -> Res<Vec<String>> {
+        serde_json::from_value(a.get(k).cloned().unwrap_or(Value::Null)).map_err(|_| format!("Missing {k}."))
+    };
+    match op {
+        "list_dir" => to_json(op_list_dir(&s("path")?)),
+        "stat_many" => to_json(Ok(op_stat_many(&list("paths")?))),
+        "rename_item" => to_json(op_rename(s("path")?, s("new_name")?)),
+        "create_folder" => to_json(op_create_folder(s("parent")?, s("name")?)),
+        "create_file" => to_json(op_create_file(s("parent")?, s("name")?)),
+        "delete_items" => to_json(op_delete(list("paths")?)),
+        "copy_items" => to_json(op_copy(list("paths")?, s("dest")?)),
+        "move_items" => to_json(op_move(list("paths")?, s("dest")?)),
+        "read_text" => to_json(op_read_text(s("path")?)),
+        "folder_size" => to_json(op_folder_size(s("path")?)),
+        "search" => to_json(op_search(s("root")?, s("query")?, a.get("show_hidden").and_then(Value::as_bool).unwrap_or(false))),
+        "fetch_temp" => to_json(op_fetch_temp(s("path")?)),
+        _ => Err(format!("Unknown operation {op}.")),
+    }
+}
+
+/// Runs `op` in this process, or in the helper process of the given saved identity.
+async fn routed<T: serde::de::DeserializeOwned + Send + 'static>(
+    b: &Brokers,
+    identity: Option<String>,
+    op: &'static str,
+    args: Value,
+) -> Res<T> {
+    let id = identity.filter(|i| !i.trim().is_empty());
+    let b = b.clone();
+    blocking(move || {
+        let v = match id {
+            Some(id) => b.call(&id, op, args)?,
+            None => exec_op(op, &args)?,
+        };
+        serde_json::from_value(v).map_err(|e| e.to_string())
     })
     .await
 }
 
+#[tauri::command]
+async fn rename_item(b: tauri::State<'_, Brokers>, path: String, new_name: String, identity: Option<String>) -> Res<String> {
+    routed(&b, identity, "rename_item", json!({ "path": path, "new_name": new_name })).await
+}
+
+#[tauri::command]
+async fn create_folder(b: tauri::State<'_, Brokers>, parent: String, name: String, identity: Option<String>) -> Res<String> {
+    routed(&b, identity, "create_folder", json!({ "parent": parent, "name": name })).await
+}
+
+#[tauri::command]
+async fn create_file(b: tauri::State<'_, Brokers>, parent: String, name: String, identity: Option<String>) -> Res<String> {
+    routed(&b, identity, "create_file", json!({ "parent": parent, "name": name })).await
+}
+
+#[tauri::command]
+async fn delete_items(b: tauri::State<'_, Brokers>, paths: Vec<String>, identity: Option<String>) -> Res<()> {
+    routed(&b, identity, "delete_items", json!({ "paths": paths })).await
+}
+
+#[tauri::command]
+async fn copy_items(b: tauri::State<'_, Brokers>, paths: Vec<String>, dest: String, identity: Option<String>) -> Res<Vec<String>> {
+    routed(&b, identity, "copy_items", json!({ "paths": paths, "dest": dest })).await
+}
+
+#[tauri::command]
+async fn move_items(b: tauri::State<'_, Brokers>, paths: Vec<String>, dest: String, identity: Option<String>) -> Res<Vec<String>> {
+    routed(&b, identity, "move_items", json!({ "paths": paths, "dest": dest })).await
+}
+
+#[tauri::command]
+async fn read_text(b: tauri::State<'_, Brokers>, path: String, identity: Option<String>) -> Res<Option<String>> {
+    routed(&b, identity, "read_text", json!({ "path": path })).await
+}
+
+#[tauri::command]
+async fn folder_size(b: tauri::State<'_, Brokers>, path: String, identity: Option<String>) -> Res<FolderSize> {
+    routed(&b, identity, "folder_size", json!({ "path": path })).await
+}
+
+#[tauri::command]
+async fn search(b: tauri::State<'_, Brokers>, root: String, query: String, show_hidden: bool, identity: Option<String>) -> Res<Vec<Entry>> {
+    routed(&b, identity, "search", json!({ "root": root, "query": query, "show_hidden": show_hidden })).await
+}
+
+/// Opens a file from a saved-identity tab: copies it to a temporary folder first, then opens the copy.
+#[tauri::command]
+async fn open_copy(b: tauri::State<'_, Brokers>, path: String, identity: Option<String>) -> Res<String> {
+    let tmp: String = routed(&b, identity, "fetch_temp", json!({ "path": path })).await?;
+    open::that_detached(&tmp).map_err(|e| format!("Windows couldn't open this item: {e}"))?;
+    Ok(tmp)
+}
+
+/* ---------- saved identities ---------- */
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Identities {
+    current: String,
+    list: Vec<identity::Identity>,
+}
+
+#[tauri::command]
+fn identity_list() -> Identities {
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    let current = match std::env::var("USERDOMAIN") {
+        Ok(d) if !d.is_empty() => format!("{d}\\{user}"),
+        _ => user,
+    };
+    Identities { current, list: identity::list() }
+}
+
+#[tauri::command]
+async fn identity_save(
+    b: tauri::State<'_, Brokers>,
+    id: Option<String>,
+    name: String,
+    domain: String,
+    user: String,
+    password: Option<String>,
+    color: String,
+) -> Res<identity::Identity> {
+    let saved = blocking(move || identity::save(id, &name, &domain, &user, password, &color)).await?;
+    b.stop(&saved.id);
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn identity_remove(b: tauri::State<'_, Brokers>, id: String) -> Res<()> {
+    b.stop(&id);
+    blocking(move || identity::remove(&id)).await
+}
+
 /* ---------- Recycle Bin ---------- */
+
 
 #[cfg(windows)]
 fn trash_find(ids: &[String]) -> Res<Vec<trash::TrashItem>> {
@@ -996,6 +1161,9 @@ async fn shell_invoke(window: tauri::WebviewWindow, state: tauri::State<'_, Shel
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 3 && args[1] == "--broker" {
+        std::process::exit(broker::serve(&args[2]));
+    }
     if args.len() >= 5 && args[1] == "--thumb-test" {
         println!("{}", shell::thumb_test(&args[2], args[3].parse().unwrap_or(256), args[4] == "1"));
         return;
@@ -1007,6 +1175,7 @@ fn main() {
     let thumbs = shell::thumb_pool(4);
     tauri::Builder::default()
         .manage(Watch(std::sync::Mutex::new(None)))
+        .manage(Brokers::default())
         .manage(ShellMenu(std::sync::Mutex::new(shell::spawn_menu_thread())))
         // Thumbnails: <img src="http://thumb.localhost/<encoded path>?s=256">
         .register_asynchronous_uri_scheme_protocol("thumb", move |_ctx, request, responder| {
@@ -1071,7 +1240,11 @@ fn main() {
             search,
             trash_list,
             trash_restore,
-            trash_purge
+            trash_purge,
+            open_copy,
+            identity_list,
+            identity_save,
+            identity_remove
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");

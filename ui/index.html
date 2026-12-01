@@ -398,6 +398,25 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
   .lrow, .list.wide .lrow{grid-template-columns:minmax(0,1fr) 80px 40px}
   .lrow .c-a, .lrow .c-b{display:none}
 }
+/* Saved identities */
+.idbtn{display:flex;align-items:center;gap:7px;height:32px;padding:0 10px;border-radius:9px;border:1px solid var(--line);background:var(--side);color:var(--fg2);font-size:12.5px;white-space:nowrap;max-width:190px;flex:none}
+.idbtn:hover{border-color:var(--line2);color:var(--fg)}
+.idbtn .dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--fg3)}
+.idbtn .nm{overflow:hidden;text-overflow:ellipsis}
+.idbtn.as{border-color:currentColor;background:var(--raise)}
+.idbtn.as .nm{color:var(--fg);font-weight:600}
+.tab .idot,.mdot{width:9px;height:9px;border-radius:50%;flex:none;display:inline-block}
+.mdot{margin:0 4px 0 3px}
+.set-row .txt b .mdot{margin:0 8px 1px 0;vertical-align:middle}
+.idform{display:flex;flex-direction:column;gap:10px}
+.idform label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--fg2)}
+.idform input{height:32px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);padding:0 10px;color:var(--fg);outline:none;font:inherit}
+.idform input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.idform .hint{font-size:11.5px;color:var(--fg3);margin-top:-4px}
+.idform .colors{display:flex;gap:10px;padding:2px 0}
+.idform .colors button{width:20px;height:20px;border-radius:50%}
+.idform .colors button.on{box-shadow:0 0 0 2px var(--raise),0 0 0 4px currentColor}
+.idrow-btns{display:flex;gap:6px;flex:none}
 @media (prefers-reduced-motion: reduce){ *{animation:none!important;transition:none!important} }
 </style>
 </head>
@@ -426,6 +445,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
         <button class="iconbtn" id="bRefresh" title="Refresh (F5)" aria-label="Refresh"></button>
       </div>
       <div class="crumbs" id="crumbs" title="Click empty space to type a path (Ctrl+L)"></div>
+      <button class="idbtn" id="bIdent" aria-label="Account used by this tab"></button>
       <label class="search"><span id="sIcon"></span><input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search"></label>
       <button class="iconbtn" id="bPreview" title="Inspector (Alt+P)" aria-label="Toggle inspector"></button>
     </div>
@@ -447,7 +467,13 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const TAURI = window.__TAURI__;
-const invoke = (cmd, args) => TAURI ? TAURI.core.invoke(cmd, args) : Promise.reject('Files has to run as the desktop app to read your files.');
+// File commands run as the tab's saved identity when it has one (see src/broker.rs).
+const ROUTED = new Set(['list_dir', 'stat_many', 'read_text', 'rename_item', 'create_folder', 'create_file', 'delete_items', 'copy_items', 'move_items', 'folder_size', 'search', 'open_copy']);
+const invoke = (cmd, args = {}) => {
+  if (!TAURI) return Promise.reject('Files has to run as the desktop app to read your files.');
+  if (ROUTED.has(cmd) && args.identity === undefined){ const id = curId(); if (id) args = {...args, identity:id}; }
+  return TAURI.core.invoke(cmd, args);
+};
 const fileSrc = p => TAURI ? TAURI.core.convertFileSrc(p) : '';
 const appWin = TAURI ? TAURI.window.getCurrentWindow() : null;
 const WIN = /Windows/.test(navigator.userAgent);
@@ -559,9 +585,81 @@ function normalizeTyped(v){
 const S = {view:'grid', sort:{k:'name', d:1}, preview:innerWidth > 1080, hidden:false, tabs:[], tab:0,
   sel:new Set(), anchor:null, focus:null, renaming:null, clip:null, places:[], drives:[], pins:[], stars:{}, tags:{}, recent:[],
   raw:[], loading:false, error:null, limit:1500, cache:new Map(), sizes:new Map(), busy:null, typeBuf:'', typeT:0,
-  expanded:new Set(), tree:new Map(), treeLoading:new Set(), watching:undefined};
-const newTab = (loc = PC) => ({loc, hist:[loc], i:0, q:''});
+  expanded:new Set(), tree:new Map(), treeLoading:new Set(), watching:undefined, ids:[], me:''};
+const newTab = (loc = PC, id = '') => ({loc, hist:[loc], i:0, q:'', id});
 const T = () => S.tabs[S.tab];
+
+/* ---------- Saved identities (another Windows/domain account per tab) ---------- */
+const ID_COLORS = ['blue', 'purple', 'green', 'orange', 'red', 'yellow'];
+function curId(){ const t = S.tabs[S.tab]; return (t && t.id) || ''; }
+const identOf = id => S.ids.find(x => x.id === id);
+const qual = x => x.domain ? `${x.domain}\\${x.user}` : x.user;
+const dotHtml = c => `<i class="mdot" style="background:var(--t-${c})"></i>`;
+function notAsIdent(what){ toast(`${what} isn’t available in a tab that uses a saved identity.`, true); }
+async function loadIdentities(){
+  try { const r = await invoke('identity_list'); S.ids = r.list || []; S.me = r.current || ''; } catch { S.ids = []; }
+  S.tabs.forEach(t => { if (t.id && !identOf(t.id)) t.id = ''; });
+}
+function setIdent(id){
+  const t = T();
+  if ((t.id || '') === id) return;
+  t.id = id; S.cache.clear(); S.tree.clear(); S.sizes.clear();
+  persist(); refresh();
+  toast(id ? `This tab now uses ${identOf(id).name} for network folders` : 'This tab now uses your own account');
+}
+function identMenu(){
+  const r = $('#bIdent').getBoundingClientRect(), cur = curId();
+  showMenu(r.left, r.bottom + 4, [{label:'Account for this tab', header:true},
+    {label:`You${S.me ? ` (${S.me})` : ''}`, html: cur ? dotHtml('fg3').replace('var(--t-fg3)', 'var(--fg3)') : ic('check'), run:() => setIdent('')},
+    ...S.ids.map(x => ({label:`${x.name} (${qual(x)})`, html: x.id === cur ? ic('check') : dotHtml(x.color), run:() => setIdent(x.id)})),
+    '-', {label:'Add identity…', icon:'plus', run:() => editIdentity(null, saved => setIdent(saved.id))},
+    {label:'Manage identities…', icon:'settings', run:openSettings, disabled:!S.ids.length}]);
+}
+function editIdentity(x, after){
+  hideMenu();
+  const m = $('#modal');
+  let color = x ? x.color : ID_COLORS[S.ids.length % ID_COLORS.length];
+  m.innerHTML = `<form class="modal idform" id="idForm" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="idTitle">
+    <h2 id="idTitle">${x ? 'Edit identity' : 'Add identity'}</h2>
+    <p>Open network folders such as \\\\server\\share as another Windows or domain account. Your own files keep using your account.</p>
+    <label>Name<input id="idName" value="${esc(x ? x.name : '')}" placeholder="Server admin"></label>
+    <label>Domain<input id="idDomain" value="${esc(x ? x.domain : '')}" placeholder="CONTOSO, or empty for a local account"></label>
+    <label>User name<input id="idUser" value="${esc(x ? x.user : '')}" placeholder="admin"></label>
+    <label>Password<input id="idPass" type="password" placeholder="${x ? 'Leave empty to keep the saved password' : ''}"></label>
+    <div class="hint">The password is kept in Windows Credential Manager, never in Files’ own files.</div>
+    <label>Color<span class="colors">${ID_COLORS.map(c => `<button type="button" data-c="${c}" style="background:var(--t-${c});color:var(--t-${c})" class="${c === color ? 'on' : ''}" aria-label="${c}"></button>`).join('')}</span></label>
+    <div class="row"><button type="button" class="btn" id="idCancel">Cancel</button><button type="submit" class="btn primary" id="idSave">${x ? 'Save' : 'Add identity'}</button></div></form>`;
+  m.hidden = false;
+  m.onclick = e => {
+    if (e.target === m || e.target.closest('#idCancel')){ closeModal(); return; }
+    const c = e.target.closest('[data-c]');
+    if (c){ color = c.dataset.c; m.querySelectorAll('.colors button').forEach(b => b.classList.toggle('on', b === c)); }
+  };
+  const f = $('#idForm');
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    const pass = $('#idPass').value;
+    const btn = $('#idSave'); btn.disabled = true;
+    try {
+      const saved = await invoke('identity_save', {id: x ? x.id : null, name:$('#idName').value, domain:$('#idDomain').value, user:$('#idUser').value, password: pass || null, color});
+      $('#idPass').value = '';
+      await loadIdentities();
+      closeModal();
+      toast(x ? `Saved “${saved.name}”` : `Added “${saved.name}”. Pick it from the account button to use it in a tab.`);
+      S.cache.clear(); render();
+      if (after) after(saved);
+    } catch (e){ btn.disabled = false; err(e); }
+  };
+  $('#idName').focus();
+}
+function removeIdentity(x){
+  modal({title:`Remove “${x.name}”?`, body:'Tabs that use it switch back to your own account, and its password is deleted from Windows Credential Manager.', confirm:'Remove identity', danger:true,
+    run: async () => {
+      try { await invoke('identity_remove', {id:x.id}); toast(`Removed “${x.name}”`); } catch (e){ err(e); }
+      S.tabs.forEach(t => { if (t.id === x.id) t.id = ''; });
+      await loadIdentities(); persist(); S.cache.clear(); refresh();
+    }});
+}
 let ITEMS = [], BY = new Map();
 const SET_DEFAULT = {theme:'system', density:'comfortable', singleClick:false, start:'last', showExt:true, thumbs:true, foldersFirst:true, confirmTrash:false, newTab:'current', trustCloud:true, showLibrary:true, showTags:true, collapsed:[]};
 let SET = {...SET_DEFAULT};
@@ -574,7 +672,7 @@ function applySettings(){
 function persist(){
   try {
     localStorage.setItem(KEY, JSON.stringify({settings:SET, view:S.view, sort:S.sort, preview:S.preview, hidden:S.hidden, pins:S.pins,
-      stars:S.stars, tags:S.tags, recent:S.recent.slice(0, 30), tabs:S.tabs.map(t => t.loc), tab:S.tab, expanded:[...S.expanded].slice(0, 200)}));
+      stars:S.stars, tags:S.tags, recent:S.recent.slice(0, 30), tabs:S.tabs.map(t => t.loc), tabIds:S.tabs.map(t => t.id || ''), tab:S.tab, expanded:[...S.expanded].slice(0, 200)}));
   } catch {}
 }
 function restore(){
@@ -588,7 +686,7 @@ function restore(){
     if (typeof d.preview === 'boolean') S.preview = d.preview;
     S.expanded = new Set(Array.isArray(d.expanded) ? d.expanded : []);
     S.hidden = !!d.hidden; S.pins = d.pins || []; S.stars = d.stars || {}; S.tags = d.tags || {}; S.recent = d.recent || [];
-    if (Array.isArray(d.tabs) && d.tabs.length){ S.tabs = d.tabs.filter(l => typeof l === 'string').map(newTab); S.tab = Math.min(d.tab || 0, S.tabs.length - 1); }
+    if (Array.isArray(d.tabs) && d.tabs.length){ S.tabs = d.tabs.filter(l => typeof l === 'string').map((l, i) => newTab(l, (Array.isArray(d.tabIds) && typeof d.tabIds[i] === 'string') ? d.tabIds[i] : '')); S.tab = Math.min(d.tab || 0, S.tabs.length - 1); }
   } catch {}
 }
 
@@ -665,7 +763,7 @@ function glyph(e, big){
   const k = kindOf(e);
   if (k === 'drive') return DRIVE_SVG;
   if (k === 'folder') return FOLDER_SVG;
-  if (!TAURI || e.trashId) return pageGlyph(e, k);
+  if (!TAURI || e.trashId || curId()) return pageGlyph(e, k);
   // Every file gets the icon Windows uses for it (PowerShell for .ps1, the default browser for .html…).
   const winIcon = withThumb(e, pageGlyph(e, k), big ? 128 : 48, true);
   if (k !== 'app' && big && SET.thumbs && THUMB_KINDS.has(k)) return withThumb(e, winIcon, 256, false, k);
@@ -712,7 +810,7 @@ async function refresh(opt = {}){
   if (opt.quiet && opt.keep && !err && sig === S.rawSig){ S.loading = false; renderStatus(); renderNotice(); return; }
   S.rawSig = sig;
   if (isPath(loc) && !q && !err && S.tree.has(lc(loc))) S.tree.set(lc(loc), treeSort(raw.filter(e => e.dir && visibleEntry(e))));
-  const watchPath = isPath(loc) && !q && !err ? loc : null;
+  const watchPath = isPath(loc) && !q && !err && !curId() ? loc : null;
   if (watchPath !== S.watching){ S.watching = watchPath; invoke('watch_dir', {path:watchPath}).catch(() => {}); }
   S.raw = raw; S.error = err; S.loading = false;
   if (!opt.keep) S.limit = 1500;
@@ -820,7 +918,7 @@ function renderSide(){
 function renderTabs(){
   $('#tabs').innerHTML = S.tabs.map((t, i) => {
     const label = t.q ? `“${t.q}”` : locName(t.loc);
-    return `<div class="tab${i === S.tab ? ' on' : ''}" data-act="tab" data-arg="${i}" role="tab" aria-selected="${i === S.tab}" title="${esc(isPath(t.loc) ? t.loc : label)}">${ic(t.q ? 'search' : locIcon(t.loc))}<span class="tt">${esc(label)}</span>${S.tabs.length > 1 ? `<span class="x" data-act="closetab" data-arg="${i}" title="Close tab (Ctrl+W)">${ic('x')}</span>` : ''}</div>`;
+    return `<div class="tab${i === S.tab ? ' on' : ''}" data-act="tab" data-arg="${i}" role="tab" aria-selected="${i === S.tab}" title="${esc((isPath(t.loc) ? t.loc : label) + (t.id && identOf(t.id) ? ' · ' + identOf(t.id).name : ''))}">${ic(t.q ? 'search' : locIcon(t.loc))}${t.id && identOf(t.id) ? `<i class="idot" style="background:var(--t-${identOf(t.id).color})"></i>` : ''}<span class="tt">${esc(label)}</span>${S.tabs.length > 1 ? `<span class="x" data-act="closetab" data-arg="${i}" title="Close tab (Ctrl+W)">${ic('x')}</span>` : ''}</div>`;
   }).join('') + `<button class="tab-new" data-act="newtab" title="New tab (Ctrl+T)" aria-label="New tab">${ic('plus')}</button>`;
 }
 
@@ -831,6 +929,10 @@ function renderToolbar(){
   $('#bFwd').disabled = t.i >= t.hist.length - 1;
   $('#bUp').disabled = !isPath(t.loc);
   $('#bPreview').classList.toggle('on', S.preview);
+  const id = identOf(curId()), b = $('#bIdent');
+  b.innerHTML = `<i class="dot" style="background:${id ? `var(--t-${id.color})` : 'var(--fg3)'}"></i><span class="nm">${esc(id ? id.name : 'You')}</span>`;
+  b.classList.toggle('as', !!id); b.style.color = id ? `var(--t-${id.color})` : '';
+  b.title = id ? `This tab opens network folders as ${id.name} (${qual(id)}). Click to change.` : `This tab uses your own account${S.me ? ` (${S.me})` : ''}. Click to use a saved identity.`;
   const s = $('#search');
   if (document.activeElement !== s) s.value = t.q;
   s.placeholder = isPath(t.loc) ? `Search ${displayName(t.loc)}` : `Search ${locName(t.loc)}`;
@@ -1028,7 +1130,8 @@ function renderPreview(){
   if (e.dir){ pv.innerHTML = head + `<div class="pv-body">${folderInfo(e, false)}</div>`; return; }
   const k = kindOf(e), x = ext(e.name), src = fileSrc(e.path);
   let stage = `<div class="pv-stage">${TAURI ? (k !== 'app' && THUMB_KINDS.has(k) ? withThumb(e, withThumb(e, pageGlyph(e, k), 256, true), 512, false, k) : withThumb(e, pageGlyph(e, k), 256, true)) : glyph(e)}</div>`;
-  if (k === 'image' && IMG_OK.has(x)) stage = `<div class="pv-stage"><img src="${esc(src)}" alt="${esc(e.name)}"></div>`;
+  if (curId()) stage = `<div class="pv-stage">${pageGlyph(e, k)}</div>`;
+  else if (k === 'image' && IMG_OK.has(x)) stage = `<div class="pv-stage"><img src="${esc(src)}" alt="${esc(e.name)}"></div>`;
   else if (k === 'video' && VID_OK.has(x)) stage = `<div class="pv-stage"><video src="${esc(src)}" controls playsinline preload="metadata"></video></div>`;
   else if (k === 'audio' && AUD_OK.has(x)) stage = `<div class="pv-stage" style="min-height:0">${glyph(e)}<audio src="${esc(src)}" controls preload="metadata" style="margin-top:12px"></audio></div>`;
   else if (k === 'pdf') stage = `<div class="pv-stage pdf"><iframe src="${esc(src)}" title="Preview of ${esc(e.name)}"></iframe></div>`;
@@ -1156,6 +1259,7 @@ function openEntry(e){
   if (!e) return;
   if (e.trashId) return;
   if (e.dir) return go(e.path);
+  if (curId()) return invoke('open_copy', {path:e.path}).then(() => toast('Opened a read-only copy. To change the file, save it somewhere else and copy it back.')).catch(err);
   // A shortcut to a folder opens the folder here, like Explorer does.
   if (ext(e.name) === 'lnk'){
     return invoke('resolve_link', {path:e.path}).then(async target => {
@@ -1217,6 +1321,7 @@ function remap(oldP, newP){
 async function trashSel(confirmed){
   const es = selected().filter(e => !e.trashId && !e.drive && !e.place);
   if (!es.length) return;
+  if (curId()) return deleteForever(); // Network folders have no Recycle Bin, so ask and delete permanently.
   if (SET.confirmTrash && confirmed !== true){
     return modal({title: es.length === 1 ? `Move “${es[0].name}” to the Recycle Bin?` : `Move ${es.length} items to the Recycle Bin?`,
       body:'You can restore them from the Recycle Bin later.', confirm:'Move to Recycle Bin', run:() => trashSel(true)});
@@ -1284,9 +1389,9 @@ async function paste(){
   if (clip.mode === 'cut'){ S.clip = null; invoke('clipboard_set', {paths:[], cut:false}).catch(() => {}); }
   render();
 }
-function properties(e){ if (e && !e.trashId) invoke('show_properties', {path:e.path}).catch(err); }
-function openWith(e){ if (e && !e.dir && !e.trashId) invoke('open_with', {path:e.path}).catch(err); }
-function showInExplorer(p){ invoke('show_in_explorer', {path:p}).catch(err); }
+function properties(e){ if (curId()) return notAsIdent('Properties'); if (e && !e.trashId) invoke('show_properties', {path:e.path}).catch(err); }
+function openWith(e){ if (curId()) return notAsIdent('Open with'); if (e && !e.dir && !e.trashId) invoke('open_with', {path:e.path}).catch(err); }
+function showInExplorer(p){ if (curId()) return notAsIdent('Show in File Explorer'); invoke('show_in_explorer', {path:p}).catch(err); }
 async function transfer(paths, dest, copy){
   paths = paths.filter(p => !samePath(p, dest) && !isInside(dest, p));
   if (!copy) paths = paths.filter(p => !samePath(parentOf(p) || '', dest));
@@ -1340,8 +1445,8 @@ async function calcSize(path){
   catch (e){ S.sizes.delete(lc(path)); err(e); }
   renderPreview();
 }
-function openTerminal(p){ invoke('open_terminal', {path:p}).catch(err); }
-function newTabAt(loc){ S.tabs.push(newTab(loc)); S.tab = S.tabs.length - 1; track(loc); persist(); refresh(); }
+function openTerminal(p){ if (curId()) return notAsIdent('Open in Terminal'); invoke('open_terminal', {path:p}).catch(err); }
+function newTabAt(loc){ S.tabs.push(newTab(loc, curId())); S.tab = S.tabs.length - 1; track(loc); persist(); refresh(); }
 
 /* ---------- Menus ---------- */
 // Menus are a stack: level 0 is the menu itself, deeper levels are open submenus.
@@ -1549,7 +1654,7 @@ function buildBgMenu(dest, clip, sh){
 let shellReq = null, shellLast = null, menuSeq = 0;
 const shellKey = (paths, bg) => (bg ? 'bg|' : '') + paths.map(lc).join('|');
 function fetchShell(paths, bg){
-  if (!TAURI || !paths.length) return Promise.resolve(null);
+  if (!TAURI || !paths.length || curId()) return Promise.resolve(null);
   const key = shellKey(paths, bg);
   if (shellLast && shellLast.key === key && Date.now() - shellLast.t < 20000) return Promise.resolve(shellLast.list);
   if (shellReq && shellReq.key === key) return shellReq.promise;
@@ -1657,6 +1762,10 @@ function openSettings(){
       <div class="set-sec"><div class="slabel">Deleting</div>
         ${row('Ask before moving to the Recycle Bin', 'Permanent deletes always ask.', sw(SET.confirmTrash, 'data-toggle="confirmTrash"'))}
       </div>
+      <div class="set-sec"><div class="slabel">Identities</div>
+        ${S.ids.map(x => row(dotHtml(x.color) + esc(x.name), esc(qual(x)), `<div class="idrow-btns"><button class="btn sm" data-idedit="${esc(x.id)}">Edit</button><button class="btn sm" data-iddel="${esc(x.id)}">Remove</button></div>`)).join('')}
+        ${row(S.ids.length ? 'Add another identity' : 'Add an identity', 'Open network folders as another Windows or domain account. Pick it per tab with the account button.', `<button class="btn sm" data-idadd="1">Add</button>`)}
+      </div>
       <div class="set-sec"><div class="slabel">Your data in Files</div>
         ${row('Recent folders', plural(S.recent.length, 'folder') + ' remembered.', `<button class="btn sm" data-clear="recent">Clear</button>`)}
         ${row('Stars and tags', `${plural(Object.keys(S.stars).length, 'starred item')}, ${plural(Object.keys(S.tags).length, 'tagged item')}.`, `<button class="btn sm" data-clear="marks">Remove all</button>`)}
@@ -1671,6 +1780,11 @@ function openSettings(){
     if (s){ const k = s.dataset.set; let v = s.dataset.val; if (v === 'true' || v === 'false') v = v === 'true'; SET[k] = v; return settingsChanged(); }
     const t = e.target.closest('[data-toggle]');
     if (t){ const k = t.dataset.toggle; if (k === 'hidden'){ S.hidden = !S.hidden; S.tree.clear(); } else SET[k] = !SET[k]; return settingsChanged(); }
+    if (e.target.closest('[data-idadd]')) return editIdentity(null, () => openSettings());
+    const ie = e.target.closest('[data-idedit]');
+    if (ie){ const x = identOf(ie.dataset.idedit); if (x) editIdentity(x, () => openSettings()); return; }
+    const idl = e.target.closest('[data-iddel]');
+    if (idl){ const x = identOf(idl.dataset.iddel); if (x) removeIdentity(x); return; }
     const c = e.target.closest('[data-clear]');
     if (c){
       const k = c.dataset.clear;
@@ -1819,6 +1933,7 @@ $('#bRefresh').innerHTML = ic('refresh'); $('#sIcon').innerHTML = ic('search'); 
 $('#bBack').onclick = () => histStep(-1); $('#bFwd').onclick = () => histStep(1); $('#bUp').onclick = goUp;
 $('#bRefresh').onclick = () => { S.cache.clear(); refresh({keep:true}); };
 $('#bPreview').onclick = () => act('preview');
+$('#bIdent').onclick = identMenu;
 $('#bMenu').onclick = () => app.classList.add('side-open');
 $('#sideScrim').onclick = () => app.classList.remove('side-open');
 
@@ -2150,7 +2265,7 @@ window.addEventListener('focus', () => {
   if (innerWidth <= 1080) S.preview = false;
   render();
   if (!TAURI){ S.error = 'Files has to run as the desktop app to read your files. Start it with cargo run.'; render(); return; }
-  await Promise.all([loadPlaces(), loadDrives()]);
+  await Promise.all([loadPlaces(), loadDrives(), loadIdentities()]);
   if (SET.start === 'home'){ const h = S.places.find(p => p.id === 'home'); if (h) S.tabs = [newTab(h.path)]; }
   await refresh();
   main.focus({preventScroll:true});

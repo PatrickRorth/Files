@@ -51,3 +51,6 @@ target-dir = "C:/Users/<you>/AppData/Local/files-build"
 | Ctrl+1 / 2 / 3 | Icons / details / columns |
 | S, 1–6 | Star, toggle a tag |
 | F5 | Refresh |
+| Ctrl+Shift+S | Split the view into two panes, or close the other pane |
+| Tab / F6 | Switch between the two panes |
+| F7 / F8 | Copy / move the selection to the other pane |

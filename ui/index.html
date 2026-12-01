@@ -398,6 +398,31 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
   .lrow, .list.wide .lrow{grid-template-columns:minmax(0,1fr) 80px 40px}
   .lrow .c-a, .lrow .c-b{display:none}
 }
+/* Split view: two folder panes side by side or stacked */
+.panes{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.pslot{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;position:relative}
+.pslot[hidden]{display:none!important}
+.pbody{flex:1;min-height:0;display:flex;flex-direction:column}
+.pbody > .main{flex:1}
+.snap{display:none}
+.pslot.off .snap{display:block;flex:1;cursor:default}
+.pslot.off .snap *{pointer-events:none}
+.pslot.off .snap .item[data-drop]{pointer-events:auto}
+.phead{display:none}
+.panes.split .phead{display:flex;align-items:center;gap:7px;height:30px;padding:0 6px 0 12px;flex:none;color:var(--fg2);font-size:12.5px;border-bottom:1px solid var(--line);background:var(--side)}
+.phead .ic{width:14px;height:14px;flex:none}
+.phead .pt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phead .px{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;color:var(--fg3);flex:none}
+.phead .px:hover{background:var(--line2);color:var(--fg)}
+.phead .px .ic{width:12px;height:12px}
+.pslot.on .phead{color:var(--fg);box-shadow:inset 0 -2px 0 var(--accent)}
+.pslot.on .phead .pt{font-weight:600}
+.pslot.off{opacity:.92}
+.pslot.off .phead.drop-hot,.pslot.off .snap.drop-hot{background:var(--accent-soft)}
+.psplit{background:var(--line);cursor:col-resize;position:relative;z-index:2}
+.psplit:hover,.psplit.drag{background:var(--accent)}
+.panes[data-dir="h"] .psplit{cursor:row-resize}
+.psplit[hidden]{display:none}
 /* Saved identities */
 .idbtn{display:flex;align-items:center;gap:7px;height:32px;padding:0 10px;border-radius:9px;border:1px solid var(--line);background:var(--side);color:var(--fg2);font-size:12.5px;white-space:nowrap;max-width:190px;flex:none}
 .idbtn:hover{border-color:var(--line2);color:var(--fg)}
@@ -447,11 +472,16 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
       <div class="crumbs" id="crumbs" title="Click empty space to type a path (Ctrl+L)"></div>
       <button class="idbtn" id="bIdent" aria-label="Account used by this tab"></button>
       <label class="search"><span id="sIcon"></span><input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search"></label>
+      <button class="iconbtn" id="bSplit" title="Split view (Ctrl+Shift+S)" aria-label="Split view"></button>
       <button class="iconbtn" id="bPreview" title="Inspector (Alt+P)" aria-label="Toggle inspector"></button>
     </div>
     <div class="lochead" id="lochead"></div>
     <div class="notice" id="notice" hidden></div>
-    <div class="main" id="main" tabindex="0" aria-label="Files"></div>
+    <div class="panes" id="panes">
+      <div class="pslot" id="slot0" data-pane="0"><div class="phead"></div><div class="pbody"><div class="main" id="main" tabindex="0" aria-label="Files"></div><div class="main snap" aria-hidden="true"></div></div></div>
+      <div class="psplit" id="psplit" hidden title="Drag to resize the panes"></div>
+      <div class="pslot" id="slot1" data-pane="1" hidden><div class="phead"></div><div class="pbody"><div class="main snap" aria-hidden="true"></div></div></div>
+    </div>
     <div class="status" id="status"></div>
     <div id="toast"></div>
   </section>
@@ -587,18 +617,22 @@ const S = {view:'grid', sort:{k:'name', d:1}, preview:innerWidth > 1080, hidden:
   raw:[], loading:false, error:null, limit:1500, cache:new Map(), sizes:new Map(), busy:null, typeBuf:'', typeT:0,
   expanded:new Set(), tree:new Map(), treeLoading:new Set(), watching:undefined, ids:[], me:''};
 const newTab = (loc = PC, id = '') => ({loc, hist:[loc], i:0, q:'', id});
-const T = () => S.tabs[S.tab];
+// A tab holds one or two panes (split view). T() is the pane that has focus; everything that
+// works on "the current folder" works on that pane.
+const mkTab = (loc = PC, id = '') => ({panes:[newTab(loc, id)], active:0, split:null, ratio:0.5});
+const T = () => { const t = S.tabs[S.tab]; return t.panes[t.active] || t.panes[0]; };
+const allPanes = () => S.tabs.flatMap(t => t.panes);
 
 /* ---------- Saved identities (another Windows/domain account per tab) ---------- */
 const ID_COLORS = ['blue', 'purple', 'green', 'orange', 'red', 'yellow'];
-function curId(){ const t = S.tabs[S.tab]; return (t && t.id) || ''; }
+function curId(){ const p = S.tabs[S.tab] && T(); return (p && p.id) || ''; }
 const identOf = id => S.ids.find(x => x.id === id);
 const qual = x => x.domain ? `${x.domain}\\${x.user}` : x.user;
 const dotHtml = c => `<i class="mdot" style="background:var(--t-${c})"></i>`;
 function notAsIdent(what){ toast(`${what} isn’t available in a tab that uses a saved identity.`, true); }
 async function loadIdentities(){
   try { const r = await invoke('identity_list'); S.ids = r.list || []; S.me = r.current || ''; } catch { S.ids = []; }
-  S.tabs.forEach(t => { if (t.id && !identOf(t.id)) t.id = ''; });
+  allPanes().forEach(t => { if (t.id && !identOf(t.id)) t.id = ''; });
 }
 function setIdent(id){
   const t = T();
@@ -656,7 +690,7 @@ function removeIdentity(x){
   modal({title:`Remove “${x.name}”?`, body:'Tabs that use it switch back to your own account, and its password is deleted from Windows Credential Manager.', confirm:'Remove identity', danger:true,
     run: async () => {
       try { await invoke('identity_remove', {id:x.id}); toast(`Removed “${x.name}”`); } catch (e){ err(e); }
-      S.tabs.forEach(t => { if (t.id === x.id) t.id = ''; });
+      allPanes().forEach(t => { if (t.id === x.id) t.id = ''; });
       await loadIdentities(); persist(); S.cache.clear(); refresh();
     }});
 }
@@ -672,7 +706,7 @@ function applySettings(){
 function persist(){
   try {
     localStorage.setItem(KEY, JSON.stringify({settings:SET, view:S.view, sort:S.sort, preview:S.preview, hidden:S.hidden, pins:S.pins,
-      stars:S.stars, tags:S.tags, recent:S.recent.slice(0, 30), tabs:S.tabs.map(t => t.loc), tabIds:S.tabs.map(t => t.id || ''), tab:S.tab, expanded:[...S.expanded].slice(0, 200)}));
+      stars:S.stars, tags:S.tags, recent:S.recent.slice(0, 30), tabs:S.tabs.map(t => t.panes[0].loc), tabIds:S.tabs.map(t => t.panes[0].id || ''), tabSplits:S.tabs.map(t => t.split && t.panes[1] ? {split:t.split, ratio:t.ratio, active:t.active, loc:t.panes[1].loc, id:t.panes[1].id || ''} : null), tab:S.tab, expanded:[...S.expanded].slice(0, 200)}));
   } catch {}
 }
 function restore(){
@@ -686,7 +720,15 @@ function restore(){
     if (typeof d.preview === 'boolean') S.preview = d.preview;
     S.expanded = new Set(Array.isArray(d.expanded) ? d.expanded : []);
     S.hidden = !!d.hidden; S.pins = d.pins || []; S.stars = d.stars || {}; S.tags = d.tags || {}; S.recent = d.recent || [];
-    if (Array.isArray(d.tabs) && d.tabs.length){ S.tabs = d.tabs.filter(l => typeof l === 'string').map((l, i) => newTab(l, (Array.isArray(d.tabIds) && typeof d.tabIds[i] === 'string') ? d.tabIds[i] : '')); S.tab = Math.min(d.tab || 0, S.tabs.length - 1); }
+    if (Array.isArray(d.tabs) && d.tabs.length){ S.tabs = d.tabs.filter(l => typeof l === 'string').map((l, i) => {
+      const t = mkTab(l, (Array.isArray(d.tabIds) && typeof d.tabIds[i] === 'string') ? d.tabIds[i] : '');
+      const sp = Array.isArray(d.tabSplits) && d.tabSplits[i];
+      if (sp && typeof sp.loc === 'string' && (sp.split === 'v' || sp.split === 'h')){
+        t.panes[1] = newTab(sp.loc, typeof sp.id === 'string' ? sp.id : ''); t.split = sp.split;
+        t.ratio = Math.max(.15, Math.min(.85, +sp.ratio || .5)); t.active = sp.active === 1 ? 1 : 0;
+      }
+      return t;
+    }); S.tab = Math.min(d.tab || 0, S.tabs.length - 1); }
   } catch {}
 }
 
@@ -784,6 +826,143 @@ function pageGlyph(e, k){
 /* ---------- Loading ---------- */
 async function loadPlaces(){ try { S.places = await invoke('places'); } catch { S.places = []; } }
 async function loadDrives(){ try { S.drives = await invoke('drives'); } catch { S.drives = []; } }
+// What a location contains. `ident` overrides the active pane's identity (used for the other pane).
+async function listLoc(loc, q, ident){
+  const A = a => ident === undefined ? a : {...a, identity:ident};
+  let raw;
+  if (loc === PC){
+    await loadDrives();
+    raw = [...S.places.map(p => ({name:p.name, path:p.path, dir:true, place:p.id, size:0, modified:0})),
+           ...S.drives.map(d => ({name:driveName(d), path:d.path, dir:true, drive:d, size:0, modified:0}))];
+  } else if (loc === STARRED) raw = await invoke('stat_many', A({paths:Object.keys(S.stars)}));
+  else if (loc === RECENT) raw = await invoke('stat_many', A({paths:S.recent}));
+  else if (loc.startsWith('::tag:')){ const tg = loc.slice(6); raw = await invoke('stat_many', A({paths:Object.keys(S.tags).filter(p => S.tags[p].includes(tg))})); }
+  else if (loc === TRASH) raw = (await invoke('trash_list')).map(x => ({name:x.name, path:join(x.original, x.name), key:'trash:' + x.id, trashId:x.id, original:x.original, dir:false, size:0, modified:x.deleted}));
+  else if (q) raw = await invoke('search', A({root:loc, query:q, showHidden:S.hidden}));
+  else { raw = await invoke('list_dir', A({path:loc})); if (ident === undefined) S.cache.set(lc(loc), raw); }
+  if (q && !isPath(loc)){ const terms = q.toLowerCase().split(/\s+/); raw = raw.filter(e => terms.every(w => e.name.toLowerCase().includes(w))); }
+  return raw;
+}
+
+/* ---------- Split view ---------- */
+// The live #main element always sits in the focused pane; the other pane shows a rendered copy
+// (.snap) that is refreshed whenever its folder changes. Clicking the copy focuses that pane.
+const otherPane = () => { const t = S.tabs[S.tab]; return t && t.split && t.panes[1] ? t.panes[1 - t.active] : null; };
+function stashPane(p){ p.st = {sel:S.sel, focus:S.focus, anchor:S.anchor, raw:S.raw, rawSig:S.rawSig, error:S.error, limit:S.limit, loading:S.loading, renaming:S.renaming, scroll:main.scrollTop}; }
+function loadPane(p, keepRename){
+  const st = p.st || {};
+  S.sel = st.sel || new Set(); S.focus = st.focus || null; S.anchor = st.anchor || null;
+  S.raw = st.raw || []; S.rawSig = st.rawSig; S.error = st.error || null; S.limit = st.limit || 1500; S.loading = !!st.loading;
+  S.renaming = keepRename ? st.renaming || null : null;
+}
+function renderPanes(){
+  const t = S.tabs[S.tab], split = !!(t.split && t.panes[1]), box = $('#panes');
+  box.classList.toggle('split', split); box.dataset.dir = split ? t.split : '';
+  box.style.gridTemplateColumns = split && t.split === 'v' ? `minmax(0,${t.ratio}fr) 5px minmax(0,${1 - t.ratio}fr)` : '';
+  box.style.gridTemplateRows = split && t.split === 'h' ? `minmax(0,${t.ratio}fr) 5px minmax(0,${1 - t.ratio}fr)` : '';
+  const slots = [$('#slot0'), $('#slot1')];
+  slots[1].hidden = !split; $('#psplit').hidden = !split;
+  const ai = split ? t.active : 0, body = slots[ai].querySelector('.pbody');
+  if (main.parentNode !== body) body.insertBefore(main, body.firstChild);
+  slots.forEach((el, i) => {
+    el.classList.toggle('on', split && i === ai); el.classList.toggle('off', split && i !== ai);
+    const head = el.querySelector('.phead'), pn = t.panes[i];
+    if (!split || !pn){ head.innerHTML = ''; head.removeAttribute('data-drop'); return; }
+    const id = identOf(pn.id);
+    head.innerHTML = `${ic(pn.q ? 'search' : locIcon(pn.loc))}<span class="pt" title="${esc(isPath(pn.loc) ? pn.loc : locName(pn.loc))}">${esc(pn.q ? `“${pn.q}”` : locName(pn.loc))}</span>${id ? `<i class="idot" style="background:var(--t-${id.color})" title="${esc(id.name)}"></i>` : ''}<button class="px" data-closepane="${i}" title="Close this pane">${ic('x')}</button>`;
+    if (isPath(pn.loc) && !pn.q) head.dataset.drop = pn.loc; else head.removeAttribute('data-drop');
+  });
+}
+// Renders the other pane into its copy without disturbing the focused pane.
+function renderOther(){
+  const t = S.tabs[S.tab], op = otherPane();
+  if (!op || !op.st) return;
+  const ai = t.active, ap = t.panes[ai], snap = $('#slot' + (1 - ai) + ' .snap');
+  const snapScroll = snap.scrollTop, mainScroll = main.scrollTop;
+  stashPane(ap);
+  t.active = 1 - ai; loadPane(op);
+  ITEMS = getItems(); BY = new Map(ITEMS.map(e => [e.key, e])); renderMain();
+  snap.innerHTML = main.innerHTML; snap.className = main.className + ' snap';
+  t.active = ai; loadPane(ap, true);
+  ITEMS = getItems(); BY = new Map(ITEMS.map(e => [e.key, e])); renderMain();
+  main.scrollTop = mainScroll; snap.scrollTop = snapScroll;
+}
+let otherTok = 0;
+async function loadOther(){
+  const t = S.tabs[S.tab], op = otherPane();
+  if (!op) return;
+  const my = ++otherTok;
+  let raw = [], er = null;
+  try { raw = await listLoc(op.loc, op.q.trim(), op.id || ''); } catch (e){ er = String((e && e.message) || e); }
+  if (my !== otherTok || S.tabs[S.tab] !== t || otherPane() !== op) return;
+  raw.forEach(e => { if (!e.key) e.key = e.path; });
+  op.st = {...(op.st || {}), raw, error:er, rawSig:null, loading:false, sel:(op.st && op.st.sel) || new Set(), limit:1500};
+  op.stale = false;
+  renderOther(); renderPanes();
+}
+function splitPane(dir = 'v', loc){
+  const t = S.tabs[S.tab], cur = T();
+  if (!t.panes[1]){ t.panes[1] = newTab(loc || cur.loc, cur.id || ''); t.ratio = .5; t.panes[1].stale = true; }
+  else if (loc) navOther(loc);
+  t.split = dir; persist(); render(); loadOther();
+}
+function closePane(i){
+  const t = S.tabs[S.tab];
+  if (!t.panes[1]) return;
+  const wasActive = t.active === i;
+  t.panes.splice(i, 1); t.split = null; t.active = 0;
+  if (wasActive){ loadPane(t.panes[0]); S.cache.clear(); }
+  persist(); render();
+  if (wasActive){ main.scrollTop = 0; refresh({keep:true}); }
+}
+function activatePane(i){
+  const t = S.tabs[S.tab];
+  if (!t.split || !t.panes[i] || t.active === i) return;
+  const old = t.active, snap = $('#slot' + old + ' .snap');
+  stashPane(t.panes[old]);
+  snap.innerHTML = main.innerHTML; snap.className = main.className + ' snap';
+  t.active = i; loadPane(t.panes[i]);
+  render();
+  snap.scrollTop = t.panes[old].st.scroll || 0;
+  main.scrollTop = (t.panes[i].st && t.panes[i].st.scroll) || 0;
+  main.focus({preventScroll:true});
+  persist();
+  refresh({keep:true, quiet:true});
+}
+function navOther(loc){
+  const op = otherPane(); if (!op) return;
+  op.hist = op.hist.slice(0, op.i + 1); op.hist.push(loc); op.i = op.hist.length - 1;
+  op.loc = loc; op.q = ''; op.st = {...(op.st || {}), sel:new Set(), scroll:0};
+  persist(); renderPanes(); loadOther();
+}
+function openInOther(path){ if (otherPane()) navOther(path); else splitPane('v', path); }
+// Copy or move the selection into the folder shown in the other pane.
+function toOther(copy){
+  const op = otherPane();
+  if (!op) return toast('Split the view first (Ctrl+Shift+S), then copy to the other pane.');
+  if (!isPath(op.loc) || op.q) return toast('Open a folder in the other pane first.', true);
+  const es = selected().filter(e => !e.trashId && !e.drive && !e.place);
+  if (!es.length) return toast('Select the items to ' + (copy ? 'copy' : 'move') + ' first.');
+  transfer(es.map(e => e.path), op.loc, copy, op.id || '');
+}
+// After a change that may show up in the other pane, reload it.
+function touchOther(dest, paths){
+  const op = otherPane(); if (!op || !isPath(op.loc)) return;
+  if ((dest && samePath(op.loc, dest)) || (paths || []).some(p => samePath(parentOf(p) || '', op.loc))){ op.stale = true; loadOther(); }
+}
+function splitMenu(){
+  const r = $('#bSplit').getBoundingClientRect(), t = S.tabs[S.tab], split = !!otherPane();
+  showMenu(r.right - 250, r.bottom + 4, [
+    {label:'Side by side', icon:'columns', kbd:'Ctrl+Shift+S', run:() => splitPane('v'), html: split && t.split === 'v' ? ic('check') : undefined},
+    {label:'Top and bottom', icon:'list', run:() => splitPane('h'), html: split && t.split === 'h' ? ic('check') : undefined},
+    '-',
+    {label:'Switch pane', icon:'fwd', kbd:'Tab', run:() => activatePane(1 - t.active), disabled:!split},
+    {label:'Copy selection to other pane', icon:'copy', kbd:'F7', run:() => toOther(true), disabled:!split},
+    {label:'Move selection to other pane', icon:'cut', kbd:'F8', run:() => toOther(false), disabled:!split},
+    '-',
+    {label:'Close other pane', icon:'x', run:() => closePane(1 - t.active), disabled:!split}]);
+}
+
 let tok = 0;
 async function refresh(opt = {}){
   const t = T(), my = ++tok, loc = t.loc, q = t.q.trim();
@@ -791,19 +970,7 @@ async function refresh(opt = {}){
   if (!opt.keep){ S.sel.clear(); S.focus = null; S.anchor = null; S.renaming = null; }
   if (!opt.quiet) renderLoading();
   let raw = [], err = null;
-  try {
-    if (loc === PC){
-      await loadDrives();
-      raw = [...S.places.map(p => ({name:p.name, path:p.path, dir:true, place:p.id, size:0, modified:0})),
-             ...S.drives.map(d => ({name:driveName(d), path:d.path, dir:true, drive:d, size:0, modified:0}))];
-    } else if (loc === STARRED) raw = await invoke('stat_many', {paths:Object.keys(S.stars)});
-    else if (loc === RECENT) raw = await invoke('stat_many', {paths:S.recent});
-    else if (loc.startsWith('::tag:')){ const tg = loc.slice(6); raw = await invoke('stat_many', {paths:Object.keys(S.tags).filter(p => S.tags[p].includes(tg))}); }
-    else if (loc === TRASH) raw = (await invoke('trash_list')).map(x => ({name:x.name, path:join(x.original, x.name), key:'trash:' + x.id, trashId:x.id, original:x.original, dir:false, size:0, modified:x.deleted}));
-    else if (q) raw = await invoke('search', {root:loc, query:q, showHidden:S.hidden});
-    else { raw = await invoke('list_dir', {path:loc}); S.cache.set(lc(loc), raw); }
-    if (q && !isPath(loc)){ const terms = q.toLowerCase().split(/\s+/); raw = raw.filter(e => terms.every(w => e.name.toLowerCase().includes(w))); }
-  } catch (e){ err = String((e && e.message) || e); }
+  try { raw = await listLoc(loc, q); } catch (e){ err = String((e && e.message) || e); }
   if (my !== tok) return;
   raw.forEach(e => { if (!e.key) e.key = e.path; });
   const sig = loc + '\n' + raw.map(e => e.key + '|' + e.size + '|' + e.modified + '|' + (e.hidden ? 1 : 0)).join('\n');
@@ -815,6 +982,11 @@ async function refresh(opt = {}){
   S.raw = raw; S.error = err; S.loading = false;
   if (!opt.keep) S.limit = 1500;
   render();
+  const op = otherPane();
+  if (op){
+    if (!op.st || op.stale) loadOther();
+    else if (!err && !q && !op.q && isPath(loc) && samePath(op.loc, loc) && (op.id || '') === (t.id || '')){ op.st = {...op.st, raw:raw.slice(), rawSig:null, error:null}; renderOther(); }
+  }
 }
 function renderLoading(){ renderStatus(); renderNotice(); }
 
@@ -850,7 +1022,7 @@ function render(){
   for (const k of [...S.sel]) if (!BY.has(k)) S.sel.delete(k);
   if (S.focus && !BY.has(S.focus)) S.focus = null;
   app.classList.toggle('no-preview', !S.preview);
-  renderSide(); renderTabs(); renderToolbar(); renderHead(); renderNotice(); renderMain(); renderPreview(); renderStatus();
+  renderSide(); renderTabs(); renderToolbar(); renderHead(); renderNotice(); renderMain(); renderPreview(); renderStatus(); renderPanes();
 }
 
 const treeSort = list => list.slice().sort((a, b) => collator.compare(a.name, b.name));
@@ -916,7 +1088,8 @@ function renderSide(){
 }
 
 function renderTabs(){
-  $('#tabs').innerHTML = S.tabs.map((t, i) => {
+  $('#tabs').innerHTML = S.tabs.map((tb, i) => {
+    const t = tb.panes[tb.active] || tb.panes[0];
     const label = t.q ? `“${t.q}”` : locName(t.loc);
     return `<div class="tab${i === S.tab ? ' on' : ''}" data-act="tab" data-arg="${i}" role="tab" aria-selected="${i === S.tab}" title="${esc((isPath(t.loc) ? t.loc : label) + (t.id && identOf(t.id) ? ' · ' + identOf(t.id).name : ''))}">${ic(t.q ? 'search' : locIcon(t.loc))}${t.id && identOf(t.id) ? `<i class="idot" style="background:var(--t-${identOf(t.id).color})"></i>` : ''}<span class="tt">${esc(label)}</span>${S.tabs.length > 1 ? `<span class="x" data-act="closetab" data-arg="${i}" title="Close tab (Ctrl+W)">${ic('x')}</span>` : ''}</div>`;
   }).join('') + `<button class="tab-new" data-act="newtab" title="New tab (Ctrl+T)" aria-label="New tab">${ic('plus')}</button>`;
@@ -1313,7 +1486,7 @@ function remap(oldP, newP){
   const mapObj = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [fix(k), v]));
   S.stars = mapObj(S.stars); S.tags = mapObj(S.tags);
   S.pins = S.pins.map(fix); S.recent = S.recent.map(fix);
-  S.tabs.forEach(t => { if (isPath(t.loc)) t.loc = fix(t.loc); t.hist = t.hist.map(h => isPath(h) ? fix(h) : h); });
+  allPanes().forEach(t => { if (isPath(t.loc)) t.loc = fix(t.loc); t.hist = t.hist.map(h => isPath(h) ? fix(h) : h); });
   if (S.clip) S.clip.paths = S.clip.paths.map(fix);
   S.cache.clear();
   persist();
@@ -1392,12 +1565,16 @@ async function paste(){
 function properties(e){ if (curId()) return notAsIdent('Properties'); if (e && !e.trashId) invoke('show_properties', {path:e.path}).catch(err); }
 function openWith(e){ if (curId()) return notAsIdent('Open with'); if (e && !e.dir && !e.trashId) invoke('open_with', {path:e.path}).catch(err); }
 function showInExplorer(p){ if (curId()) return notAsIdent('Show in File Explorer'); invoke('show_in_explorer', {path:p}).catch(err); }
-async function transfer(paths, dest, copy){
+async function transfer(paths, dest, copy, toId){
+  const from = curId(), to = toId === undefined ? from : toId;
+  if (from && to && from !== to) return toast('Copying between two different saved identities isn’t supported yet. Copy to a local folder first.', true);
+  const identity = from || to;
   paths = paths.filter(p => !samePath(p, dest) && !isInside(dest, p));
   if (!copy) paths = paths.filter(p => !samePath(parentOf(p) || '', dest));
   if (!paths.length) return;
   try {
-    const out = await busy(`${copy ? 'Copying' : 'Moving'} ${plural(paths.length, 'item')} to ${displayName(dest)}…`, () => invoke(copy ? 'copy_items' : 'move_items', {paths, dest}));
+    const out = await busy(`${copy ? 'Copying' : 'Moving'} ${plural(paths.length, 'item')} to ${displayName(dest)}…`, () => invoke(copy ? 'copy_items' : 'move_items', {paths, dest, identity}));
+    touchOther(dest, copy ? [] : paths);
     if (!copy) paths.forEach((p, i) => out[i] && remap(p, out[i]));
     toast(`${copy ? 'Copied' : 'Moved'} ${paths.length === 1 ? '“' + baseName(paths[0]) + '”' : paths.length + ' items'} to ${displayName(dest)}`);
     S.cache.clear();
@@ -1446,7 +1623,7 @@ async function calcSize(path){
   renderPreview();
 }
 function openTerminal(p){ if (curId()) return notAsIdent('Open in Terminal'); invoke('open_terminal', {path:p}).catch(err); }
-function newTabAt(loc){ S.tabs.push(newTab(loc, curId())); S.tab = S.tabs.length - 1; track(loc); persist(); refresh(); }
+function newTabAt(loc){ S.tabs.push(mkTab(loc, curId())); S.tab = S.tabs.length - 1; track(loc); persist(); refresh(); }
 
 /* ---------- Menus ---------- */
 // Menus are a stack: level 0 is the menu itself, deeper levels are open submenus.
@@ -1596,6 +1773,7 @@ function buildItemMenu(es, sh){
       items.push(ow || {label:'Open with…', icon:'apps', run:() => openWith(one)});
     }
     g.open.forEach(s => { const it = shellItem(s, iconFor(s.label, 'open')); if (it) items.push(it); });
+    if (one.dir && isPath(one.path)) items.push({label:otherPane() ? 'Open in other pane' : 'Open in split view', icon:'columns', run:() => openInOther(one.path)});
     if (one.dir) items.push({label:'Open in new tab', icon:'tab', run:() => newTabAt(one.path)}, {label:'Open in Terminal', icon:'terminal', run:() => openTerminal(one.path)});
     if (!one.drive) items.push({label:'Show in File Explorer', icon:'folder', run:() => showInExplorer(one.path)});
     if (!curFolder() && parentOf(one.path) && !one.drive && !one.place) items.push({label:'Open file location', icon:'folder', run:() => go(parentOf(one.path), {select:one.path})});
@@ -1606,6 +1784,7 @@ function buildItemMenu(es, sh){
   if (!fixed){
     items.push({label:'Cut', icon:'cut', kbd:MOD + 'X', run:() => setClip('cut')}, {label:'Copy', icon:'copy', kbd:MOD + 'C', run:() => setClip('copy')});
     if (curFolder()) items.push({label:'Duplicate', icon:'copy', kbd:MOD + 'D', run:duplicate});
+    if (otherPane()) items.push({label:'Copy to other pane', icon:'copy', kbd:'F7', run:() => toOther(true)}, {label:'Move to other pane', icon:'cut', kbd:'F8', run:() => toOther(false)});
     if (one) items.push({label:'Rename', icon:'pencil', kbd:'F2', run:() => startRename(one.key)});
   }
   if (one) items.push({label:'Copy path', icon:'link', kbd:'Ctrl+Shift+C', run:() => copyText(one.path, 'Path copied')});
@@ -1887,7 +2066,7 @@ function act(name, arg, el){
     case 'new-menu': { const r = el.getBoundingClientRect(); showMenu(r.right - 230, r.bottom + 4, [{label:'Folder', icon:'folderplus', kbd:'Ctrl+Shift+N', run:newFolder}, {label:'Text document', icon:'fileplus', run:newFile}]); break; }
     case 'new-folder': newFolder(); break;
     case 'new-file': newFile(); break;
-    case 'tab': if (S.tab !== +arg){ S.tab = +arg; persist(); main.scrollTop = 0; refresh(); } break;
+    case 'tab': if (S.tab !== +arg){ S.tab = +arg; const op = otherPane(); if (op) op.stale = true; persist(); main.scrollTop = 0; refresh(); } break;
     case 'closetab': { const i = +arg; if (S.tabs.length < 2) break; S.tabs.splice(i, 1); const was = S.tab; if (S.tab > i || S.tab >= S.tabs.length) S.tab--; S.tab = Math.max(0, S.tab); persist(); if (was === i || S.tab !== was) refresh(); else render(); break; }
     case 'newtab': {
       const home = (S.places.find(p => p.id === 'home') || {}).path;
@@ -1934,6 +2113,25 @@ $('#bBack').onclick = () => histStep(-1); $('#bFwd').onclick = () => histStep(1)
 $('#bRefresh').onclick = () => { S.cache.clear(); refresh({keep:true}); };
 $('#bPreview').onclick = () => act('preview');
 $('#bIdent').onclick = identMenu;
+$('#bSplit').innerHTML = ic('columns'); $('#bSplit').onclick = splitMenu;
+$('#panes').addEventListener('mousedown', e => {
+  const c = e.target.closest('[data-closepane]');
+  if (c){ e.preventDefault(); e.stopPropagation(); closePane(+c.dataset.closepane); return; }
+  const off = e.target.closest('.pslot.off');
+  if (off && e.button === 0) activatePane(+off.dataset.pane);
+}, true);
+$('#panes').addEventListener('contextmenu', e => { const off = e.target.closest('.pslot.off'); if (off){ e.preventDefault(); activatePane(+off.dataset.pane); } }, true);
+$('#psplit').addEventListener('mousedown', e => {
+  e.preventDefault();
+  const t = S.tabs[S.tab], r = $('#panes').getBoundingClientRect(), bar = $('#psplit');
+  bar.classList.add('drag');
+  const mv = ev => {
+    const v = t.split === 'v' ? (ev.clientX - r.left) / r.width : (ev.clientY - r.top) / r.height;
+    t.ratio = Math.max(.15, Math.min(.85, v)); renderPanes();
+  };
+  const up = () => { bar.classList.remove('drag'); document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); persist(); };
+  document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
+});
 $('#bMenu').onclick = () => app.classList.add('side-open');
 $('#sideScrim').onclick = () => app.classList.remove('side-open');
 
@@ -2049,8 +2247,10 @@ main.addEventListener('mousedown', e => {
 });
 function dropTargetAt(x, y){
   const el = document.elementFromPoint(x, y);
+  const off = el && el.closest('.pslot.off'), op = off && otherPane();
   const d = el && el.closest('[data-drop]');
-  if (d) return {el:d, target:d.dataset.drop};
+  if (d) return {el:d, target:d.dataset.drop, toId: op ? (op.id || '') : undefined};
+  if (op && isPath(op.loc) && !op.q) return {el:off.querySelector('.snap'), target:op.loc, toId:op.id || ''};
   if (el && main.contains(el) && curFolder()) return {el:main, target:curFolder()};
   return null;
 }
@@ -2090,7 +2290,7 @@ document.addEventListener('mousemove', e => {
     const t = dropTargetAt(e.clientX, e.clientY);
     if (dropEl) dropEl.classList.remove('drop-hot');
     dropEl = null; pd.target = null;
-    if (t && canDrop(t.target, pd.paths)){ dropEl = t.el; dropEl.classList.add('drop-hot'); pd.target = t.target; }
+    if (t && canDrop(t.target, pd.paths)){ dropEl = t.el; dropEl.classList.add('drop-hot'); pd.target = t.target; pd.toId = t.toId; }
     const label = pd.items.length === 1 ? pd.items[0].name : `${pd.items.length} items`;
     ghost.innerHTML = pd.target ? `<span class="act">${dropVerb(pd.target, pd.paths, e)} ${esc(locName(pd.target))}</span><span>${esc(label)}</span>` : `<span>${esc(label)}</span>`;
     ghost.style.left = (e.clientX + 14) + 'px'; ghost.style.top = (e.clientY + 12) + 'px';
@@ -2122,7 +2322,7 @@ document.addEventListener('mouseup', e => {
       if (t === TRASH) trashSel();
       else if (t === STARRED){ if (!d.items.every(x => S.stars[x.path])) toggleStar(d.items); }
       else if (t && t.startsWith('::tag:')){ const tg = t.slice(6); if (!d.items.every(x => tagsOf(x.path).includes(tg))) toggleTag(d.items, tg); toast(`Tagged ${plural(d.items.length, 'item')} ${locName(t)}`); }
-      else if (t) transfer(d.paths, t, dropVerb(t, d.paths, e) === 'Copy to');
+      else if (t) transfer(d.paths, t, dropVerb(t, d.paths, e) === 'Copy to', d.toId);
     }
     return;
   }
@@ -2147,7 +2347,7 @@ if (TAURI && TAURI.webview){
       if (!ok) return toast('Drop files on a folder, or into an open folder.', true);
       const paths = (p.paths || []).filter(Boolean); if (!paths.length) return;
       const copy = !WIN || paths.some(q => driveOf(q) !== driveOf(t.target));
-      transfer(paths, t.target, copy);
+      transfer(paths, t.target, copy, t.toId);
     }
   });
 }
@@ -2189,6 +2389,10 @@ document.addEventListener('keydown', e => {
   if (k === 'F5'){ e.preventDefault(); S.cache.clear(); refresh({keep:true}); return; }
   if (menuOpen() && k === 'Escape'){ hideMenu(); return; }
   if (e.target.matches('input, textarea')) return;
+  if (ctrl && e.shiftKey && k.toLowerCase() === 's'){ e.preventDefault(); return otherPane() ? closePane(1 - S.tabs[S.tab].active) : splitPane('v'); }
+  if ((k === 'F6' || (k === 'Tab' && !ctrl && !e.altKey)) && otherPane()){ e.preventDefault(); return activatePane(1 - S.tabs[S.tab].active); }
+  if (k === 'F7' && otherPane()){ e.preventDefault(); return toOther(true); }
+  if (k === 'F8' && otherPane()){ e.preventDefault(); return toOther(false); }
   const sel = selected(), inTrash = T().loc === TRASH;
   if (ctrl && k === '1'){ e.preventDefault(); return act('view', 'grid'); }
   if (ctrl && k === '2'){ e.preventDefault(); return act('view', 'list'); }
@@ -2253,7 +2457,7 @@ if (TAURI && TAURI.event){
 let lastFocus = 0;
 window.addEventListener('focus', () => {
   if (Date.now() - lastFocus < 1500 || S.renaming || pd || mq) return;
-  lastFocus = Date.now(); S.cache.clear(); refresh({keep:true, quiet:true});
+  lastFocus = Date.now(); S.cache.clear(); const op = otherPane(); if (op) op.stale = true; refresh({keep:true, quiet:true});
 });
 
 /* ---------- Boot ---------- */
@@ -2261,12 +2465,12 @@ window.addEventListener('focus', () => {
   restore();
   applySettings();
   if (SET.start !== 'last'){ S.tabs = []; }
-  if (!S.tabs.length){ S.tabs = [newTab(PC)]; S.tab = 0; }
+  if (!S.tabs.length){ S.tabs = [mkTab(PC)]; S.tab = 0; }
   if (innerWidth <= 1080) S.preview = false;
   render();
   if (!TAURI){ S.error = 'Files has to run as the desktop app to read your files. Start it with cargo run.'; render(); return; }
   await Promise.all([loadPlaces(), loadDrives(), loadIdentities()]);
-  if (SET.start === 'home'){ const h = S.places.find(p => p.id === 'home'); if (h) S.tabs = [newTab(h.path)]; }
+  if (SET.start === 'home'){ const h = S.places.find(p => p.id === 'home'); if (h) S.tabs = [mkTab(h.path)]; }
   await refresh();
   main.focus({preventScroll:true});
 })();

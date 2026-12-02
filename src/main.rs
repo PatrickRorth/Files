@@ -947,6 +947,33 @@ async fn tool_dupes_scan(
     r
 }
 
+/// Tool 7: compares two folders.
+#[tauri::command]
+async fn tool_compare(
+    app: tauri::AppHandle,
+    jobs: tauri::State<'_, tools::jobs::Jobs>,
+    left: String,
+    right: String,
+    recursive: bool,
+    by_content: bool,
+    job: u64,
+) -> Res<Vec<tools::compare::Diff>> {
+    let jobs = jobs.inner().clone();
+    let flag = jobs.start(job);
+    let r = blocking(move || {
+        let mut rep = tools::jobs::Reporter::new(Some(app), job);
+        tools::compare::compare(&left, &right, recursive, by_content, &flag, &mut rep)
+    })
+    .await;
+    jobs.finish(job);
+    r
+}
+
+#[tauri::command]
+async fn tool_compare_copy(steps: Vec<tools::compare::CopyStep>) -> Res<usize> {
+    blocking(move || tools::compare::copy_steps(&steps)).await
+}
+
 /* ---------- Recycle Bin ---------- */
 
 
@@ -1416,7 +1443,9 @@ fn main() {
             tool_who_locks,
             tool_end_process,
             tool_rename_many,
-            tool_dupes_scan
+            tool_dupes_scan,
+            tool_compare,
+            tool_compare_copy
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");

@@ -1,5 +1,6 @@
 //! File tools (see docs/TOOLS-PLAN.md). Each tool keeps its logic here; `main.rs` exposes it as commands.
 
+pub mod compare;
 pub mod dupes;
 pub mod hash;
 pub mod image;

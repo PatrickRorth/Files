@@ -512,6 +512,21 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 .dfile .dm{color:var(--fg3);font-size:12px;white-space:nowrap}
 .dfile.on{background:color-mix(in srgb, var(--danger) 10%, transparent)}
 .dfile .btn{height:22px;padding:0 6px}
+.cchips{display:flex;gap:6px;flex-wrap:wrap}
+.cchips button{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:13px;border:1px solid var(--line2);font-size:12px;color:var(--fg2)}
+.cchips button b{color:var(--fg)}
+.cchips button.on{background:var(--accent-soft);border-color:var(--sel-line, var(--accent));color:var(--accent)}
+.crow{display:grid;grid-template-columns:20px 18px minmax(0,1fr) 150px 130px 130px;gap:8px;align-items:center;padding:4px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
+.crow:last-child{border-bottom:0}
+.crow .ic{width:15px;height:15px;color:var(--fg3)}
+.crow .rel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crow .st{font-size:12px;white-space:nowrap}
+.crow .st.left{color:var(--t-blue)}
+.crow .st.right{color:var(--t-purple)}
+.crow .st.changed{color:var(--t-orange)}
+.crow .st.same{color:var(--fg3)}
+.crow .sd{color:var(--fg3);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.chead{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--fg3);background:var(--side);position:sticky;top:0}
 /* Split view: two folder panes side by side or stacked */
 .panes{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .pslot{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;position:relative}
@@ -1077,6 +1092,8 @@ function splitMenu(){
     {label:'Switch pane', icon:'fwd', kbd:'Tab', run:() => activatePane(1 - t.active), disabled:!split},
     {label:'Copy selection to other pane', icon:'copy', kbd:'F7', run:() => toOther(true), disabled:!split},
     {label:'Move selection to other pane', icon:'cut', kbd:'F8', run:() => toOther(false), disabled:!split},
+    '-',
+    {label:'Compare the two panes', icon:'columns', run:() => openTool('compare'), disabled:!split},
     '-',
     {label:'Close other pane', icon:'x', run:() => closePane(1 - t.active), disabled:!split}]);
 }
@@ -2163,6 +2180,7 @@ const TOOLS = [
   {id:'locks', label:'Who is using this file?', icon:'lock', open:ctx => openLocks(ctx)},
   {id:'rename', label:'Rename many', icon:'pencil', open:ctx => openRenamer(ctx)},
   {id:'dupes', label:'Find duplicates', icon:'copy', open:ctx => openDupes(ctx)},
+  {id:'compare', label:'Compare folders', icon:'columns', open:ctx => openCompare(ctx)},
 ];
 let toolCleanup = null, toolDrop = null, jobSeq = Math.floor(Date.now() % 1e9);
 const toolJobs = new Map();
@@ -2179,7 +2197,7 @@ function toolsMenu(){
 // Tools offered when right-clicking `es`.
 function toolItemsFor(es){
   const out = [];
-  if (es.length === 1 && es[0].dir && !es[0].trashId && isPath(es[0].path)) out.push({label:'Folder size map', icon:'size', run:() => openTool('sizemap', {path:es[0].path})}, {label:'Find duplicates', icon:'copy', run:() => openTool('dupes', {path:es[0].path})});
+  if (es.length === 1 && es[0].dir && !es[0].trashId && isPath(es[0].path)) out.push({label:'Folder size map', icon:'size', run:() => openTool('sizemap', {path:es[0].path})}, {label:'Find duplicates', icon:'copy', run:() => openTool('dupes', {path:es[0].path})}, {label:'Compare with…', icon:'columns', run:() => openTool('compare', {left:es[0].path})});
   es = es.filter(e => !e.trashId && !e.drive && !e.place);
   const files = es.filter(e => !e.dir);
   if (files.length === 1 && es.length === 1) out.push({label:'Check hash', icon:'shield', run:() => openTool('hash', {path:files[0].path})});
@@ -2593,8 +2611,10 @@ function openDupes(ctx = {}){
   function draw(){
     const wasted = groups.reduce((a, g) => a + g.size * (g.files.length - 1), 0);
     $w('#dSum').innerHTML = groups.length ? `${plural(groups.length, 'group')} of identical files · <span class="badge na">${fmtSize(wasted)} can be freed</span>` : `<span class="badge ok">${ic('check')}No duplicates</span> found here.`;
-    $w('#dList').innerHTML = groups.slice(0, 500).map((g, gi) => `<div class="dgroup"><div>${plural(g.files.length, 'copy', 'copies')} of ${esc(baseName(g.files[0].path))} <span>${fmtSize(g.size)} each</span></div>${g.files.map((f, fi) => `<label class="dfile${picked.has(f.path) ? ' on' : ''}"><input type="checkbox" data-df="${gi}:${fi}" ${picked.has(f.path) ? 'checked' : ''}><span title="${esc(f.path)}">${esc(f.path)}</span><span class="dm">${ffmt(f.modified)}</span><button class="btn sm" data-dshow="${esc(f.path)}" title="Show in Files">${ic('open')}</button></label>`).join('')}</div>`).join('')
+    const dl = $w('#dList'), dsc = dl.scrollTop;
+    dl.innerHTML = groups.slice(0, 500).map((g, gi) => `<div class="dgroup"><div>${plural(g.files.length, 'copy', 'copies')} of ${esc(baseName(g.files[0].path))} <span>${fmtSize(g.size)} each</span></div>${g.files.map((f, fi) => `<label class="dfile${picked.has(f.path) ? ' on' : ''}"><input type="checkbox" data-df="${gi}:${fi}" ${picked.has(f.path) ? 'checked' : ''}><span title="${esc(f.path)}">${esc(f.path)}</span><span class="dm">${ffmt(f.modified)}</span><button class="btn sm" data-dshow="${esc(f.path)}" title="Show in Files">${ic('open')}</button></label>`).join('')}</div>`).join('')
       + (groups.length > 500 ? `<div class="zmore">…and ${plural(groups.length - 500, 'more group')}</div>` : '');
+    dl.scrollTop = dsc;
     const size = groups.reduce((a, g) => a + g.size * g.files.filter(f => picked.has(f.path)).length, 0);
     $w('#dPickRow').hidden = $w('#dDelRow').hidden = !groups.length;
     $w('#dDel').disabled = !picked.size;
@@ -2642,6 +2662,77 @@ function openDupes(ctx = {}){
     finally { $w('#dGo').disabled = false; $w('#dStop').hidden = true; }
   };
   if (ctx.path) $w('#dGo').click(); else $w('#dPath').focus();
+}
+
+/* Tool 7: Compare folders */
+const CMP_LABEL = {left:'Only in left', right:'Only in right', changed:'Different', same:'Same'};
+function openCompare(ctx = {}){
+  const op = otherPane();
+  let diffs = [], show = new Set(['left', 'right', 'changed']), picked = new Set(), L = '', R = '';
+  const w = toolWindow('Compare folders', 'columns', `
+    <div class="igrid"><label class="tfield"><span>Left folder</span><input id="cL" spellcheck="false" autocomplete="off"></label><label class="tfield"><span>Right folder</span><input id="cR" spellcheck="false" autocomplete="off" placeholder="The folder to compare with"></label></div>
+    <div class="trow"><label class="iopts" style="flex-direction:row;gap:14px"><label><input type="checkbox" id="cSub" checked>Include subfolders</label><label><input type="checkbox" id="cHash">Compare file contents (slower, exact)</label></label>
+      <button class="btn primary" id="cGo" style="margin-left:auto">Compare</button><button class="btn" id="cStop" hidden>Stop</button></div>
+    <div class="trow"><span class="tprog" id="cProg" hidden><i></i></span><span class="thint" id="cState"></span></div>
+    <div class="zres" id="cRes" hidden>
+      <div class="cchips" id="cChips"></div>
+      <div class="zlist" id="cList"></div>
+      <div class="trow"><button class="btn" id="cToR" disabled>Copy to right</button><button class="btn" id="cToL" disabled>Copy to left</button><span class="thint">Files that get replaced go to the Recycle Bin first.</span></div>
+    </div>`, cancelJob);
+  w.classList.add('wide');
+  const $w = q => w.querySelector(q);
+  const cur = isPath(T().loc) && !T().q ? T().loc : '';
+  $w('#cL').value = ctx.left || cur;
+  $w('#cR').value = ctx.right || (op && isPath(op.loc) && !op.q && !samePath(op.loc, $w('#cL').value) ? op.loc : '');
+  toolDrop = paths => { if (paths[0]){ if (!$w('#cL').value) $w('#cL').value = paths[0]; else $w('#cR').value = paths[0]; if (paths[1]) $w('#cR').value = paths[1]; } };
+  const when = t2 => t2 ? new Date(t2).toLocaleString(undefined, {year:'2-digit', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
+  const side = (sz, m, dir) => m || sz ? `${dir ? '' : fmtSize(sz) + ' · '}${when(m)}` : '—';
+  function draw(){
+    const count = k => diffs.filter(d => d.kind === k).length;
+    $w('#cChips').innerHTML = ['left', 'right', 'changed', 'same'].map(k => `<button class="${show.has(k) ? 'on' : ''}" data-ck="${k}">${CMP_LABEL[k]} <b>${count(k)}</b></button>`).join('')
+      + (diffs.length && !diffs.some(d => d.kind !== 'same') ? `<span class="badge ok">${ic('check')}The folders match</span>` : '');
+    const rows = diffs.filter(d => show.has(d.kind)), cl = $w('#cList'), sc = cl.scrollTop;
+    cl.innerHTML = `<div class="crow chead"><span></span><span></span><span>Item</span><span>Status</span><span>Left</span><span>Right</span></div>` + (rows.length ? rows.slice(0, 2000).map(d => `<label class="crow"><input type="checkbox" data-cr="${esc(d.rel)}" ${picked.has(d.rel) ? 'checked' : ''} ${d.kind === 'same' ? 'disabled' : ''}>${ic(d.dir ? 'folder' : 'doc')}<span class="rel" title="${esc(d.rel)}">${esc(d.rel)}</span>
+      <span class="st ${d.kind}">${CMP_LABEL[d.kind]}${d.newer ? ` · newer ${d.newer}` : ''}</span><span class="sd">${d.kind === 'right' ? '—' : side(d.lsize, d.lmod, d.dir)}</span><span class="sd">${d.kind === 'left' ? '—' : side(d.rsize, d.rmod, d.dir)}</span></label>`).join('')
+      + (rows.length > 2000 ? `<div class="zmore">…and ${plural(rows.length - 2000, 'more item')}</div>` : '') : `<div class="zmore">Nothing to show here.</div>`);
+    cl.scrollTop = sc;
+    const sel = diffs.filter(d => picked.has(d.rel));
+    const toR = sel.filter(d => d.kind === 'left' || (d.kind === 'changed' && !d.dir)), toL = sel.filter(d => d.kind === 'right' || (d.kind === 'changed' && !d.dir));
+    const rep = list => list.filter(d => d.kind === 'changed').length;
+    $w('#cToR').disabled = !toR.length; $w('#cToL').disabled = !toL.length;
+    $w('#cToR').innerHTML = `Copy ${toR.length ? plural(toR.length, 'item') + ' ' : ''}to right ${ic('fwd')}${rep(toR) ? ` <span class="thint">(${rep(toR)} replaced)</span>` : ''}`;
+    $w('#cToL').innerHTML = `${ic('back')} Copy ${toL.length ? plural(toL.length, 'item') + ' ' : ''}to left${rep(toL) ? ` <span class="thint">(${rep(toL)} replaced)</span>` : ''}`;
+  }
+  w.addEventListener('click', ev => {
+    const ck = ev.target.closest('[data-ck]');
+    if (ck){ const k = ck.dataset.ck; if (show.has(k)) show.delete(k); else show.add(k); draw(); }
+  });
+  w.addEventListener('change', ev => { const c = ev.target.closest('[data-cr]'); if (!c) return; if (c.checked) picked.add(c.dataset.cr); else picked.delete(c.dataset.cr); draw(); });
+  const run = async () => {
+    L = normalizeTyped($w('#cL').value); R = normalizeTyped($w('#cR').value);
+    if (!L || !R) return toast('Type both folders to compare.', true);
+    $w('#cGo').disabled = true; $w('#cStop').hidden = false;
+    try {
+      diffs = await runJob('tool_compare', {left:L, right:R, recursive:$w('#cSub').checked, byContent:$w('#cHash').checked}, $w('#cProg'), $w('#cState'), pr => `Comparing… ${pr.done.toLocaleString()} items`);
+      picked = new Set([...picked].filter(rel => diffs.some(d => d.rel === rel && d.kind !== 'same')));
+      $w('#cState').textContent = `${plural(diffs.length, 'item')} compared.`;
+      $w('#cRes').hidden = false; draw();
+    } catch (e){ $w('#cState').textContent = ''; err(e); }
+    finally { $w('#cGo').disabled = false; $w('#cStop').hidden = true; }
+  };
+  const copy = async toRight => {
+    const fits = d => (d.kind === 'changed' && !d.dir) || d.kind === (toRight ? 'left' : 'right');
+    const steps = diffs.filter(d => picked.has(d.rel) && fits(d)).map(d => ({from: join(toRight ? L : R, d.rel), to: join(toRight ? R : L, d.rel)}));
+    if (!steps.length) return;
+    $w('#cToR').disabled = $w('#cToL').disabled = true;
+    try { const n = await invoke('tool_compare_copy', {steps}); toast(`Copied ${plural(n, 'item')} to the ${toRight ? 'right' : 'left'}`); picked.clear(); S.cache.clear(); await run(); const o = otherPane(); if (o){ o.stale = true; loadOther(); } refresh({keep:true, quiet:true}); }
+    catch (e){ err(e); draw(); }
+  };
+  $w('#cToR').onclick = () => copy(true);
+  $w('#cToL').onclick = () => copy(false);
+  $w('#cGo').onclick = run;
+  $w('#cStop').onclick = cancelJob;
+  if ($w('#cL').value && $w('#cR').value) run(); else ($w('#cL').value ? $w('#cR') : $w('#cL')).focus();
 }
 
 /* ---------- Command palette ---------- */

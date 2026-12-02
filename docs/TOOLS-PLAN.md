@@ -129,7 +129,7 @@ Total: roughly 25–30 hours.
 - [x] 4. Who is locking this file?
 - [x] 5. Bulk rename
 - [x] 6. Duplicate finder
-- [ ] 7. Folder compare
+- [x] 7. Folder compare
 - [ ] 8. Permissions
 
 ## Where we stopped
@@ -163,3 +163,7 @@ Total: roughly 25–30 hours.
   filter; groups sorted by space freed; "keep newest/oldest" quick picks; can never select every copy in a group;
   selected copies go to the Recycle Bin. Unit test includes a same-size, same-start file that differs at the end.
   Next: tool 7 (Folder compare).
+- 2026-12-02: tool 7 done (`src/tools/compare.rs`). Defaults to the two split-view panes. Only-left / only-right
+  / different (size+date, or exact content) / same, as filter chips; copies selected items to either side; a file
+  that gets replaced goes to the Recycle Bin first (tests delete instead). Also in the split menu ("Compare the two
+  panes") and on folders (Tools → "Compare with…"). Next: tool 8 (Permissions).

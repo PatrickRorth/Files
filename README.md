@@ -28,6 +28,22 @@ target-dir = "C:/Users/<you>/AppData/Local/files-build"
 - `tauri.conf.json` — window setup (frameless, size) and file access for previews.
 - `capabilities/default.json` — what the UI may do with the window.
 
+## Tools
+
+The wrench button in the toolbar, the command palette (Ctrl+K) and right-click → Tools open these:
+
+- **Check hash** — SHA-256, SHA-1, MD5 and SHA-512 of a file, match against a pasted hash, compare two files,
+  and see who signed an .exe or .msi
+- **Folder size map** — what takes up space in a folder or drive, plus the largest files anywhere in it
+- **Convert images** — PNG, JPG, WebP, BMP, GIF, ICO and TIFF, with resizing, one or many at a time
+- **Who is using this file?** — the programs that keep a file open, and a safe way to end them
+- **Rename many** — find/replace, numbering, dates and case for many items at once, with a preview
+- **Find duplicates** — identical files under a folder, and remove the extra copies to the Recycle Bin
+- **Compare folders** — what differs between two folders (or the two split-view panes) and copy the differences
+- **Permissions** — owner and access rules of a file or folder in plain words
+
+How they are built, and the progress log, is in [docs/TOOLS-PLAN.md](docs/TOOLS-PLAN.md).
+
 ## Keys
 
 | Key | Action |

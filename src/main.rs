@@ -974,6 +974,12 @@ async fn tool_compare_copy(steps: Vec<tools::compare::CopyStep>) -> Res<usize> {
     blocking(move || tools::compare::copy_steps(&steps)).await
 }
 
+/// Tool 8: owner and access rules of a file or folder.
+#[tauri::command]
+async fn tool_acl(path: String) -> Res<tools::acl::Acl> {
+    blocking(move || tools::acl::read(&path)).await
+}
+
 /* ---------- Recycle Bin ---------- */
 
 
@@ -1445,7 +1451,8 @@ fn main() {
             tool_rename_many,
             tool_dupes_scan,
             tool_compare,
-            tool_compare_copy
+            tool_compare_copy,
+            tool_acl
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");

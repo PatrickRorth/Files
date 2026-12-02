@@ -130,7 +130,7 @@ Total: roughly 25–30 hours.
 - [x] 5. Bulk rename
 - [x] 6. Duplicate finder
 - [x] 7. Folder compare
-- [ ] 8. Permissions
+- [x] 8. Permissions
 
 ## Where we stopped
 
@@ -167,3 +167,9 @@ Total: roughly 25–30 hours.
   / different (size+date, or exact content) / same, as filter chips; copies selected items to either side; a file
   that gets replaced goes to the Recycle Bin first (tests delete instead). Also in the split menu ("Compare the two
   panes") and on folders (Tools → "Compare with…"). Next: tool 8 (Permissions).
+- 2026-12-02: tool 8 done (`src/tools/acl.rs`). Owner, whether it inherits from its parent, and each rule in
+  plain words (who, allow/deny, rights like "Modify" or "Read & execute" — including generic rights given as
+  numbers — what it applies to, set here or from the parent). "Change in Windows…" opens Properties → Security.
+  **All eight tools are done.** Still open across all tools: a click-through in the real app (every tool was
+  tested with `cargo test` and in the browser against the fake backend, but the work PC's screen was locked), HEIC
+  input for the image converter, and tools inside saved-identity tabs.

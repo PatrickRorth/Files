@@ -527,6 +527,12 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 .crow .st.same{color:var(--fg3)}
 .crow .sd{color:var(--fg3);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .chead{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--fg3);background:var(--side);position:sticky;top:0}
+.arow{display:grid;grid-template-columns:minmax(0,1.2fr) 70px minmax(0,1fr) minmax(0,1.1fr) 80px;gap:10px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--line);font-size:12.5px}
+.arow:last-child{border-bottom:0}
+.arow span{overflow:hidden;text-overflow:ellipsis}
+.arow .who{font-weight:600}
+.arow .from{color:var(--fg3);font-size:12px}
+.arow.deny{background:color-mix(in srgb, var(--danger) 8%, transparent)}
 /* Split view: two folder panes side by side or stacked */
 .panes{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .pslot{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;position:relative}
@@ -2181,6 +2187,7 @@ const TOOLS = [
   {id:'rename', label:'Rename many', icon:'pencil', open:ctx => openRenamer(ctx)},
   {id:'dupes', label:'Find duplicates', icon:'copy', open:ctx => openDupes(ctx)},
   {id:'compare', label:'Compare folders', icon:'columns', open:ctx => openCompare(ctx)},
+  {id:'acl', label:'Permissions', icon:'shield', open:ctx => openAcl(ctx)},
 ];
 let toolCleanup = null, toolDrop = null, jobSeq = Math.floor(Date.now() % 1e9);
 const toolJobs = new Map();
@@ -2201,7 +2208,7 @@ function toolItemsFor(es){
   es = es.filter(e => !e.trashId && !e.drive && !e.place);
   const files = es.filter(e => !e.dir);
   if (files.length === 1 && es.length === 1) out.push({label:'Check hash', icon:'shield', run:() => openTool('hash', {path:files[0].path})});
-  if (es.length === 1) out.push({label:'Who is using this?', icon:'lock', run:() => openTool('locks', {path:es[0].path})});
+  if (es.length === 1) out.push({label:'Who is using this?', icon:'lock', run:() => openTool('locks', {path:es[0].path})}, {label:'Permissions', icon:'shield', run:() => openTool('acl', {path:es[0].path})});
   if (es.length > 1) out.push({label:`Rename ${es.length} items`, icon:'pencil', run:() => openTool('rename', {items:es})});
   const imgs = files.filter(e => IMG_IN.has(ext(e.name)));
   if (imgs.length) out.push({label:imgs.length === 1 ? 'Convert image' : `Convert ${imgs.length} images`, icon:'image', run:() => openTool('image', {paths:imgs.map(e => e.path)})});
@@ -2733,6 +2740,38 @@ function openCompare(ctx = {}){
   $w('#cGo').onclick = run;
   $w('#cStop').onclick = cancelJob;
   if ($w('#cL').value && $w('#cR').value) run(); else ($w('#cL').value ? $w('#cR') : $w('#cL')).focus();
+}
+
+/* Tool 8: Permissions */
+function openAcl(ctx = {}){
+  const sel = selected().filter(e => !e.trashId && !e.place);
+  const w = toolWindow('Permissions', 'shield', `
+    <div class="trow" style="align-items:flex-end"><label class="tfield" style="flex:1"><span>File or folder</span><input id="aPath" spellcheck="false" autocomplete="off"></label><button class="btn primary" id="aGo">Show</button></div>
+    <div id="aOut"></div>`);
+  w.classList.add('wide');
+  const $w = q => w.querySelector(q);
+  $w('#aPath').value = ctx.path || (sel[0] ? sel[0].path : '') || curFolder() || '';
+  toolDrop = paths => { if (paths[0]){ $w('#aPath').value = paths[0]; $w('#aGo').click(); } };
+  const show = async () => {
+    const p = normalizeTyped($w('#aPath').value);
+    if (!p) return toast('Type or drop a file or folder.', true);
+    $w('#aGo').disabled = true; $w('#aOut').innerHTML = '<span class="thint">Reading permissions…</span>';
+    try {
+      const a = await invoke('tool_acl', {path:p});
+      const rules = a.rules.slice().sort((x, y) => (x.allow - y.allow) || (x.inherited - y.inherited));
+      $w('#aOut').innerHTML = `<div class="tbox"><div class="tbig">${esc(baseName(p) || p)}</div>
+          <span class="thint">Owner: <b style="color:var(--fg)">${esc(a.owner || 'Unknown')}</b> · ${a.inheritanceOn ? 'Gets permissions from its parent folder too' : 'Doesn’t take permissions from its parent folder'}</span></div>
+        <div class="zlist" style="margin-top:10px;max-height:52vh"><div class="arow chead"><span>Who</span><span>Access</span><span>Rights</span><span>Applies to</span><span>From</span></div>
+        ${rules.length ? rules.map(r => `<div class="arow${r.allow ? '' : ' deny'}"><span class="who" title="${esc(r.who)}">${esc(r.who)}</span><span>${r.allow ? '<span class="badge ok">Allow</span>' : '<span class="badge bad">Deny</span>'}</span><span title="${esc(r.rights)}">${esc(r.rights)}</span><span class="from" title="${esc(r.applies)}">${esc(r.applies)}</span><span class="from">${r.inherited ? 'Parent folder' : 'Set here'}</span></div>`).join('')
+          : '<div class="zmore">No access rules. Only the owner can open it.</div>'}</div>
+        <div class="trow" style="margin-top:10px"><button class="btn" id="aWin">${ic('shield')}Change in Windows…</button><span class="thint">Opens Properties; use the Security tab to change who has access.</span></div>`;
+      $w('#aWin').onclick = () => properties({path:p});
+    } catch (e){ $w('#aOut').innerHTML = ''; err(e); }
+    finally { $w('#aGo').disabled = false; }
+  };
+  $w('#aGo').onclick = show;
+  $w('#aPath').addEventListener('keydown', ev => { if (ev.key === 'Enter') show(); });
+  if ($w('#aPath').value) show(); else $w('#aPath').focus();
 }
 
 /* ---------- Command palette ---------- */

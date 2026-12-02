@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Files</title>
 <style>
-/* Layout: title bar across the top (brand, tabs, window controls), then sidebar | content | inspector */
+/* Layout: title bar across the top (tabs, window controls), then sidebar | content | inspector */
 :root{
   --bg:#FCFDFE; --side:#F3F5F9; --raise:#FFFFFF; --title:#E9EDF4;
   --fg:#161A22; --fg2:#566070; --fg3:#8A92A3; --line:#E4E8EF; --line2:#D2D8E2;
@@ -70,11 +70,7 @@ input,textarea{font:inherit;color:inherit;user-select:text}
 
 /* Title bar */
 .titlebar{grid-column:1/-1;display:flex;align-items:stretch;background:var(--title);border-bottom:1px solid var(--line);min-width:0}
-.brand{width:232px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px}
-.brand-mark{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#5F7AF0,#2E48C8);display:grid;place-items:center;color:#fff;pointer-events:none}
-.brand-mark svg{width:14px;height:14px}
-.brand b{font-family:var(--f-display);font-weight:600;font-size:14px;pointer-events:none}
-.tabs{display:flex;align-items:flex-end;gap:2px;padding:6px 4px 0;min-width:0;flex:0 1 auto;overflow:hidden}
+.tabs{display:flex;align-items:flex-end;gap:2px;padding:6px 4px 0 8px;min-width:0;flex:0 1 auto;overflow:hidden}
 .tab{display:flex;align-items:center;gap:7px;height:33px;padding:0 6px 0 11px;border-radius:8px 8px 0 0;color:var(--fg2);width:190px;min-width:90px;flex:0 1 190px;border:1px solid transparent;border-bottom:0;margin-bottom:-1px}
 .tab:hover{background:var(--hover)}
 .tab.on{background:var(--bg);color:var(--fg);border-color:var(--line)}
@@ -385,12 +381,10 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 
 @media (max-width: 1080px){
   .app, .app.no-preview{grid-template-columns:220px minmax(0,1fr)}
-  .brand{width:220px}
   .preview{position:absolute;right:0;top:var(--tb);bottom:0;width:min(340px, 92%);z-index:60;box-shadow:var(--pop)}
 }
 @media (max-width: 820px){
   .app, .app.no-preview{grid-template-columns:minmax(0,1fr)}
-  .brand{width:auto}
   .side{position:absolute;left:0;top:var(--tb);bottom:0;width:min(270px, 86%);z-index:70;transform:translateX(-102%);transition:transform .2s ease;box-shadow:var(--pop)}
   .app.side-open .side{transform:none}
   .app.side-open .side-scrim{display:block;position:absolute;inset:var(--tb) 0 0 0;background:rgb(10 14 24 / .3);z-index:65}
@@ -448,7 +442,6 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 <body>
 <div class="app" id="app">
   <header class="titlebar" data-tauri-drag-region>
-    <div class="brand" data-tauri-drag-region><span class="brand-mark" id="brandMark"></span><b>Files</b></div>
     <div class="tabs" id="tabs" role="tablist" data-tauri-drag-region></div>
     <div class="drag" data-tauri-drag-region></div>
     <button class="tbtn" id="bSettings" title="Settings (Ctrl+,)" aria-label="Settings"></button>
@@ -2106,7 +2099,7 @@ if (appWin) appWin.onResized(() => syncMax());
 syncMax();
 
 /* ---------- Events ---------- */
-$('#brandMark').innerHTML = ic('drawer'); $('#bSettings').innerHTML = ic('settings'); $('#bSettings').onclick = openSettings;
+$('#bSettings').innerHTML = ic('settings'); $('#bSettings').onclick = openSettings;
 $('#bMenu').innerHTML = ic('menu'); $('#bBack').innerHTML = ic('back'); $('#bFwd').innerHTML = ic('fwd'); $('#bUp').innerHTML = ic('up');
 $('#bRefresh').innerHTML = ic('refresh'); $('#sIcon').innerHTML = ic('search'); $('#bPreview').innerHTML = ic('panel');
 $('#bBack').onclick = () => histStep(-1); $('#bFwd').onclick = () => histStep(1); $('#bUp').onclick = goUp;

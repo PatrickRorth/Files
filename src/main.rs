@@ -5,6 +5,7 @@
 mod broker;
 mod identity;
 mod shell;
+mod tools;
 
 use broker::Brokers;
 use serde::{Deserialize, Serialize};
@@ -802,6 +803,38 @@ async fn identity_remove(b: tauri::State<'_, Brokers>, id: String) -> Res<()> {
     blocking(move || identity::remove(&id)).await
 }
 
+/* ---------- Tools (docs/TOOLS-PLAN.md) ---------- */
+
+#[tauri::command]
+fn tool_cancel(jobs: tauri::State<'_, tools::jobs::Jobs>, job: u64) {
+    jobs.cancel(job);
+}
+
+/// Tool 1: hashes of one file. `job` is chosen by the window so it can cancel and follow progress.
+#[tauri::command]
+async fn tool_hash(
+    app: tauri::AppHandle,
+    jobs: tauri::State<'_, tools::jobs::Jobs>,
+    path: String,
+    algos: Vec<String>,
+    job: u64,
+) -> Res<std::collections::BTreeMap<String, String>> {
+    let jobs = jobs.inner().clone();
+    let flag = jobs.start(job);
+    let r = blocking(move || {
+        let mut rep = tools::jobs::Reporter::new(Some(app), job);
+        tools::hash::hash_file(&path, &algos, &flag, &mut rep)
+    })
+    .await;
+    jobs.finish(job);
+    r
+}
+
+#[tauri::command]
+async fn tool_signature(path: String) -> Res<tools::hash::Signature> {
+    blocking(move || tools::hash::signature(&path)).await
+}
+
 /* ---------- Recycle Bin ---------- */
 
 
@@ -1176,6 +1209,7 @@ fn main() {
     tauri::Builder::default()
         .manage(Watch(std::sync::Mutex::new(None)))
         .manage(Brokers::default())
+        .manage(tools::jobs::Jobs::default())
         .manage(ShellMenu(std::sync::Mutex::new(shell::spawn_menu_thread())))
         // Thumbnails: <img src="http://thumb.localhost/<encoded path>?s=256">
         .register_asynchronous_uri_scheme_protocol("thumb", move |_ctx, request, responder| {
@@ -1244,7 +1278,10 @@ fn main() {
             open_copy,
             identity_list,
             identity_save,
-            identity_remove
+            identity_remove,
+            tool_cancel,
+            tool_hash,
+            tool_signature
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");

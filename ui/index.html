@@ -414,6 +414,34 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
   .lrow, .list.wide .lrow{grid-template-columns:minmax(0,1fr) 80px 40px}
   .lrow .c-a, .lrow .c-b{display:none}
 }
+/* Tools (docs/TOOLS-PLAN.md) */
+.tool{background:var(--raise);border-radius:14px;box-shadow:var(--pop);width:min(780px,100%);max-height:86vh;display:flex;flex-direction:column;overflow:hidden}
+.tool-head{display:flex;align-items:center;justify-content:space-between;padding:14px 14px 12px 22px;border-bottom:1px solid var(--line);flex:none}
+.tool-head h2{margin:0;font-family:var(--f-display);font-weight:650;font-size:18px;display:flex;align-items:center;gap:9px}
+.tool-head h2 .ic{width:19px;height:19px;color:var(--accent)}
+.tool-body{overflow:auto;padding:16px 22px 22px;display:flex;flex-direction:column;gap:14px;min-height:0}
+.tfield{display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--fg2);font-weight:500}
+.tfield input,.tfield select{height:32px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--fg);padding:0 10px;outline:none;font:inherit;font-weight:400;min-width:0;width:100%;box-sizing:border-box}
+.trow > input{flex:1;width:auto}
+.tfield input:focus,.tfield select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.trow{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.thint{color:var(--fg3);font-weight:400;font-size:12px}
+.tseg{align-self:flex-start}
+.tseg button{width:auto;padding:0 12px;font-size:12.5px;height:26px}
+.tprog{flex:1;height:6px;border-radius:3px;background:var(--line);overflow:hidden;max-width:260px;min-width:80px}
+.tprog i{display:block;height:100%;width:0;background:var(--accent);transition:width .1s}
+.htable{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:8px 12px;align-items:center;font-size:12.5px}
+.htable .k{color:var(--fg2);font-weight:600;white-space:nowrap}
+.htable code,.tcode{font-family:Consolas, "Cascadia Mono", monospace;font-size:12px;overflow-wrap:anywhere;user-select:text;color:var(--fg)}
+.badge{display:inline-flex;align-items:center;gap:5px;font-weight:600;font-size:12px;padding:2px 9px;border-radius:10px;white-space:nowrap}
+.badge .ic{width:13px;height:13px}
+.badge.ok{background:color-mix(in srgb, var(--t-green) 18%, transparent);color:var(--t-green)}
+.badge.bad{background:color-mix(in srgb, var(--danger) 18%, transparent);color:var(--danger)}
+.badge.na{background:var(--line);color:var(--fg2)}
+.tbox{border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:var(--side)}
+.tbox h4{margin:0;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--fg3)}
+.tbig{font-size:15px;font-weight:650;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tdrop{border:1.5px dashed var(--line2);border-radius:10px;padding:10px 12px;color:var(--fg3);font-size:12px;text-align:center}
 /* Split view: two folder panes side by side or stacked */
 .panes{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .pslot{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;position:relative}
@@ -487,6 +515,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
       <div class="crumbs" id="crumbs" title="Click empty space to type a path (Ctrl+L)"></div>
       <button class="idbtn" id="bIdent" aria-label="Account used by this tab"></button>
       <label class="search"><span id="sIcon"></span><input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search"></label>
+      <button class="iconbtn" id="bTools" title="Tools" aria-label="Tools"></button>
       <button class="iconbtn" id="bSplit" title="Split view (Ctrl+Shift+S)" aria-label="Split view"></button>
       <button class="iconbtn" id="bPreview" title="Inspector (Alt+P)" aria-label="Toggle inspector"></button>
     </div>
@@ -573,6 +602,8 @@ const ICONS = {
   pc:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>', drive:'<rect x="3" y="7" width="18" height="10" rx="2.5"/><path d="M17 12h.01M3 13h18"/>',
   terminal:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>', eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   cmd:'<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>',
+  wrench:'<path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8V20h3.2l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.6 2.6-2.4-.5-.5-2.4z"/>',
+  shield:'<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
   size:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'
 };
 const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -1795,6 +1826,8 @@ function buildItemMenu(es, sh){
     if (!curFolder() && parentOf(one.path) && !one.drive && !one.place) items.push({label:'Open file location', icon:'folder', run:() => go(parentOf(one.path), {select:one.path})});
     g.device.forEach(s => { const it = shellItem(s, iconFor(s.label, 'drive')); if (it) items.push(it); });
   } else g.open.forEach(s => { const it = shellItem(s, iconFor(s.label, 'open')); if (it) items.push(it); });
+  const tl = toolItemsFor(es);
+  if (tl.length) items.push({label:'Tools', icon:'wrench', children:tl});
   items.push('-');
   // Edit
   if (!fixed){
@@ -1924,7 +1957,7 @@ function modal({title, body, confirm, danger, run}){
   m.onclick = e => { if (e.target === m) closeModal(); };
   $('#mCancel').focus();
 }
-function closeModal(){ $('#modal').hidden = true; main.focus({preventScroll:true}); }
+function closeModal(){ const f = toolCleanup; toolCleanup = null; toolDrop = null; if (f) f(); $('#modal').hidden = true; main.focus({preventScroll:true}); }
 
 /* ---------- Settings ---------- */
 // Settings: a menu of sections on the left, one section at a time on the right, and a search
@@ -2049,11 +2082,136 @@ function settingsChanged(){
   persist(); applySettings(); render(); renderSettings();
 }
 
+/* ---------- Tools (docs/TOOLS-PLAN.md) ---------- */
+// Each tool opens in the tool window (same overlay as Settings). Long jobs run in Rust and report
+// progress through the `tool-progress` event; closing the window cancels the job.
+const TOOLS = [
+  {id:'hash', label:'Check hash', icon:'shield', open:ctx => openHash(ctx)},
+];
+let toolCleanup = null, toolDrop = null, jobSeq = Math.floor(Date.now() % 1e9);
+const toolJobs = new Map();
+const newJob = () => ++jobSeq;
+if (TAURI && TAURI.event) TAURI.event.listen('tool-progress', ev => { const h = toolJobs.get(ev.payload.job); if (h) h(ev.payload); });
+function openTool(id, ctx = {}){
+  if (curId()) return notAsIdent('Tools');
+  const t = TOOLS.find(x => x.id === id); if (t) t.open(ctx);
+}
+function toolsMenu(){
+  const r = $('#bTools').getBoundingClientRect();
+  showMenu(r.right - 240, r.bottom + 4, [{label:'Tools', header:true}, ...TOOLS.map(t => ({label:t.label, icon:t.icon, run:() => openTool(t.id)}))]);
+}
+// Tools offered when right-clicking `es`.
+function toolItemsFor(es){
+  es = es.filter(e => !e.trashId && !e.drive && !e.place);
+  const files = es.filter(e => !e.dir), out = [];
+  if (files.length === 1 && es.length === 1) out.push({label:'Check hash', icon:'shield', run:() => openTool('hash', {path:files[0].path})});
+  if (files.length === 2 && es.length === 2) out.push({label:'Compare these two files', icon:'shield', run:() => openTool('hash', {path:files[0].path, path2:files[1].path})});
+  return out;
+}
+function toolWindow(title, icon, body, onClose){
+  hideMenu();
+  const m = $('#modal');
+  m.innerHTML = `<div class="tool" role="dialog" aria-modal="true" aria-labelledby="toolTitle"><div class="tool-head"><h2 id="toolTitle">${ic(icon)}${esc(title)}</h2><button class="iconbtn" id="toolClose" aria-label="Close">${ic('x')}</button></div><div class="tool-body">${body}</div></div>`;
+  m.hidden = false;
+  toolCleanup = onClose || null;
+  m.onclick = e => { if (e.target === m || e.target.closest('#toolClose')) closeModal(); };
+  return m.querySelector('.tool');
+}
+// Runs a Rust tool command as a job with a progress bar. `bar` is a .tprog element, `state` a text element.
+async function runJob(cmd, args, bar, state){
+  const job = newJob();
+  if (bar){ bar.hidden = false; bar.firstElementChild.style.width = '0%'; }
+  toolJobs.set(job, p => {
+    if (bar && p.total) bar.firstElementChild.style.width = Math.min(100, p.done / p.total * 100).toFixed(1) + '%';
+    if (state) state.textContent = p.total ? `${p.label} · ${fmtSize(p.done)} of ${fmtSize(p.total)}` : p.label;
+  });
+  runJob.current = job;
+  try { return await invoke(cmd, {...args, job}); }
+  finally { toolJobs.delete(job); if (runJob.current === job) runJob.current = 0; if (bar) bar.hidden = true; }
+}
+runJob.current = 0;
+const cancelJob = () => { if (runJob.current) invoke('tool_cancel', {job:runJob.current}).catch(() => {}); };
+
+/* Tool 1: Check hash */
+const HASH_NAMES = {sha256:'SHA-256', sha1:'SHA-1', md5:'MD5', sha512:'SHA-512'};
+const HASH_BY_LEN = {32:'md5', 40:'sha1', 64:'sha256', 128:'sha512'};
+const SIGNABLE = new Set('exe msi dll sys cab cat ps1 psm1 appx msix msixbundle appxbundle ocx scr cpl'.split(' '));
+const normHash = v => String(v || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+const certPart = (dn, key) => { const m = String(dn || '').match(new RegExp('(?:^|,\\s*)' + key + '=("[^"]*"|[^,]*)')); return m ? m[1].replace(/^"|"$/g, '') : ''; };
+function openHash(ctx = {}){
+  const sel = selected().filter(e => !e.dir && !e.trashId);
+  let mode = ctx.path2 ? 'compare' : 'check';
+  const w = toolWindow('Check hash', 'shield', `
+    <div class="seg tseg" role="group" aria-label="What to do"><button data-mode="check">Check a file</button><button data-mode="compare">Compare two files</button></div>
+    <label class="tfield">File<span class="trow"><input id="hFile" spellcheck="false" autocomplete="off" placeholder="Path to a file"><button type="button" class="btn sm" id="hSel">Use selected file</button></span></label>
+    <label class="tfield" id="hF2">Second file<span class="trow"><input id="hFile2" spellcheck="false" autocomplete="off" placeholder="Path to the other file"></span></label>
+    <label class="tfield" id="hEx"><span>Expected hash <span class="thint">· optional, paste it from the download page</span></span><input id="hExp" spellcheck="false" autocomplete="off" placeholder="For example 468ffe129c395abf…"></label>
+    <div class="tdrop">You can also drop files on this window.</div>
+    <div class="trow"><button class="btn primary" id="hGo">Calculate</button><button class="btn" id="hStop" hidden>Cancel</button><span class="tprog" id="hProg" hidden><i></i></span><span class="thint" id="hState"></span></div>
+    <div id="hOut" style="display:flex;flex-direction:column;gap:12px"></div>`, cancelJob);
+  const $w = q => w.querySelector(q);
+  $w('#hFile').value = ctx.path || (sel[0] ? sel[0].path : '');
+  $w('#hFile2').value = ctx.path2 || (sel[1] ? sel[1].path : '');
+  const setMode = m => { mode = m; w.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m)); $w('#hF2').hidden = m !== 'compare'; $w('#hEx').hidden = m === 'compare'; $w('#hOut').innerHTML = ''; };
+  setMode(mode);
+  w.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+  $w('#hSel').onclick = () => { const s = selected().filter(e => !e.dir && !e.trashId); if (s[0]) $w('#hFile').value = s[0].path; if (s[1]){ $w('#hFile2').value = s[1].path; setMode('compare'); } if (!s.length) toast('Select a file in the folder first.'); };
+  toolDrop = paths => { if (!paths.length) return; $w('#hFile').value = paths[0]; if (paths[1]){ $w('#hFile2').value = paths[1]; setMode('compare'); } };
+  $w('#hExp').addEventListener('keydown', ev => { if (ev.key === 'Enter') $w('#hGo').click(); });
+  $w('#hFile').addEventListener('keydown', ev => { if (ev.key === 'Enter') $w('#hGo').click(); });
+  const copyBtn = v => `<button class="btn sm" data-copy="${esc(v)}">${ic('copy')}Copy</button>`;
+  w.addEventListener('click', ev => { const c = ev.target.closest('[data-copy]'); if (c) copyText(c.dataset.copy, 'Hash copied'); });
+  $w('#hGo').onclick = async () => {
+    const f1 = normalizeTyped($w('#hFile').value), f2 = normalizeTyped($w('#hFile2').value), out = $w('#hOut');
+    if (!f1) return toast('Type or drop a file first.', true);
+    if (mode === 'compare' && !f2) return toast('Type or drop the second file.', true);
+    const exp = normHash($w('#hExp').value), expAlgo = HASH_BY_LEN[exp.length];
+    if (mode === 'check' && exp && !expAlgo) return toast('That doesn’t look like an MD5, SHA-1, SHA-256 or SHA-512 hash. Check that you copied all of it.', true);
+    $w('#hGo').disabled = true; $w('#hStop').hidden = false; out.innerHTML = '';
+    const state = $w('#hState'), bar = $w('#hProg');
+    try {
+      if (mode === 'check'){
+        const algos = ['sha256', 'sha1', 'md5', 'sha512'];
+        const r = await runJob('tool_hash', {path:f1, algos}, bar, state);
+        const match = exp ? r[expAlgo] === exp : null;
+        let html = '';
+        if (exp) html += `<div class="tbox"><div class="tbig">${match ? `<span class="badge ok">${ic('check')}Matches</span> The ${HASH_NAMES[expAlgo]} hash is the same as the one you pasted.` : `<span class="badge bad">${ic('x')}Doesn’t match</span> The file’s ${HASH_NAMES[expAlgo]} hash is different. Don’t trust this file; download it again.`}</div></div>`;
+        html += `<div class="tbox"><h4>${esc(baseName(f1))}</h4><div class="htable">${algos.map(a => `<span class="k">${HASH_NAMES[a]}</span><code>${r[a]}</code>${exp && a === expAlgo ? (match ? '<span class="badge ok">Match</span>' : '<span class="badge bad">No match</span>') : '<span></span>'}${copyBtn(r[a])}`).join('')}</div></div>`;
+        if (SIGNABLE.has(ext(baseName(f1)))) html += `<div class="tbox" id="hSig"><h4>Digital signature</h4><span class="thint">Checking the signature…</span></div>`;
+        out.innerHTML = html;
+        state.textContent = 'Done';
+        if (SIGNABLE.has(ext(baseName(f1)))){
+          try {
+            const g = await invoke('tool_signature', {path:f1}), box = $w('#hSig');
+            if (!box) return;
+            const who = certPart(g.signer, 'CN'), org = certPart(g.signer, 'O');
+            const line = g.status === 'Valid' ? `<span class="badge ok">${ic('check')}Signed</span> by <b>${esc(who || g.signer)}</b>${org && org !== who ? ` (${esc(org)})` : ''}`
+              : g.status === 'NotSigned' ? `<span class="badge na">Not signed</span> Nobody has signed this file, so Windows can’t tell who made it.`
+              : `<span class="badge bad">${ic('x')}Problem</span> ${esc(g.message || g.status)}`;
+            box.innerHTML = `<h4>Digital signature</h4><div class="tbig">${line}</div>${g.issuer ? `<span class="thint">Certificate from ${esc(certPart(g.issuer, 'CN') || g.issuer)}${g.expires ? `, valid until ${esc(g.expires)}` : ''}</span>` : ''}`;
+          } catch (e){ const box = $w('#hSig'); if (box) box.innerHTML = `<h4>Digital signature</h4><span class="thint">Couldn’t check the signature: ${esc(String(e))}</span>`; }
+        }
+      } else {
+        const a = await runJob('tool_hash', {path:f1, algos:['sha256']}, bar, state);
+        const b = await runJob('tool_hash', {path:f2, algos:['sha256']}, bar, state);
+        const same = a.sha256 === b.sha256;
+        out.innerHTML = `<div class="tbox"><div class="tbig">${same ? `<span class="badge ok">${ic('check')}Identical</span> The two files have exactly the same content.` : `<span class="badge bad">${ic('x')}Different</span> The two files don’t have the same content.`}</div></div>
+          <div class="tbox"><h4>SHA-256</h4><div class="htable"><span class="k">${esc(baseName(f1))}</span><code>${a.sha256}</code><span></span>${copyBtn(a.sha256)}<span class="k">${esc(baseName(f2))}</span><code>${b.sha256}</code><span></span>${copyBtn(b.sha256)}</div></div>`;
+        state.textContent = 'Done';
+      }
+    } catch (e){ state.textContent = ''; if (String(e) !== 'Cancelled.') err(e); else toast('Cancelled'); }
+    finally { $w('#hGo').disabled = false; $w('#hStop').hidden = true; }
+  };
+  $w('#hStop').onclick = cancelJob;
+  if (ctx.path && (mode === 'compare' ? ctx.path2 : true)) $w('#hGo').click(); else $w('#hFile').focus();
+}
+
 /* ---------- Command palette ---------- */
 const pal = $('#palette'); let palSel = 0, palRows = [];
 function commands(){
   const dest = curFolder();
   return [
+    ...TOOLS.map(t => ({label:t.label, icon:t.icon, run:() => openTool(t.id)})),
     {label:'New folder', icon:'folderplus', kbd:'Ctrl+Shift+N', run:newFolder, ok:!!dest},
     {label:'New text document', icon:'fileplus', run:newFile, ok:!!dest},
     {label:'Icon view', icon:'grid', kbd:'Ctrl+1', run:() => act('view', 'grid')},
@@ -2181,6 +2339,7 @@ $('#bRefresh').onclick = () => { S.cache.clear(); refresh({keep:true}); };
 $('#bPreview').onclick = () => act('preview');
 $('#bIdent').onclick = identMenu;
 $('#bSplit').innerHTML = ic('columns'); $('#bSplit').onclick = splitMenu;
+$('#bTools').innerHTML = ic('wrench'); $('#bTools').onclick = toolsMenu;
 $('#panes').addEventListener('mousedown', e => {
   const c = e.target.closest('[data-closepane]');
   if (c){ e.preventDefault(); e.stopPropagation(); closePane(+c.dataset.closepane); return; }
@@ -2404,6 +2563,7 @@ if (TAURI && TAURI.webview){
   const clearExt = () => { if (extEl){ extEl.classList.remove('drop-hot'); extEl = null; } };
   TAURI.webview.getCurrentWebview().onDragDropEvent(ev => {
     const p = ev.payload;
+    if (toolDrop && !$('#modal').hidden){ if (p.type === 'drop') toolDrop((p.paths || []).filter(Boolean)); return; }
     if (p.type === 'leave'){ clearExt(); return; }
     const x = p.position.x / devicePixelRatio, y = p.position.y / devicePixelRatio;
     const t = dropTargetAt(x, y);

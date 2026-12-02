@@ -122,8 +122,8 @@ Total: roughly 25–30 hours.
 
 ## Progress
 
-- [ ] 0. Tools hub
-- [ ] 1. Hash check
+- [x] 0. Tools hub
+- [x] 1. Hash check
 - [ ] 2. Folder size map
 - [ ] 3. Image converter
 - [ ] 4. Who is locking this file?
@@ -135,3 +135,8 @@ Total: roughly 25–30 hours.
 ## Where we stopped
 
 - 2026-12-02: plan written. Next: tool 0 (Tools hub).
+- 2026-12-02: tools 0 and 1 done. Tools button (wrench) in the toolbar, Tools entries in the command palette,
+  right-click → Tools submenu, shared tool window (`toolWindow`), job progress/cancel (`src/tools/jobs.rs`,
+  `runJob` in the UI). Hash check: SHA-256/SHA-1/MD5/SHA-512, expected-hash match, compare two files, Authenticode
+  signature via PowerShell. Tested with `cargo test` and in the browser against the fake backend; not yet
+  clicked through in the real app. Next: tool 2 (Folder size map).

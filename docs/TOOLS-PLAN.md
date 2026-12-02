@@ -173,3 +173,11 @@ Total: roughly 25–30 hours.
   **All eight tools are done.** Still open across all tools: a click-through in the real app (every tool was
   tested with `cargo test` and in the browser against the fake backend, but the work PC's screen was locked), HEIC
   input for the image converter, and tools inside saved-identity tabs.
+- 2026-12-02: real-app click-through of all eight tools done (release build, driven through the WebView2 debug
+  port while the screen was locked). Results match Get-FileHash / Get-Acl / PowerShell totals. Bugs found and
+  fixed: "End program" always said "already closed" (the 18-digit start time lost precision as a JavaScript
+  number; now sent as text, with a test that ends a real PowerShell process); Rename many applied UPPER/lower case
+  before adding prefix and numbers (now applies to the whole new name); Permissions showed broken Danish letters
+  ("BEGR?NSEDE": PowerShell output is now UTF-8) and a raw multi-line PowerShell error for a missing path (now one
+  plain sentence). Still open: HEIC input, tools inside saved-identity tabs, lossy WebP (the image crate only writes
+  lossless WebP, so WebP files can come out larger than the JPGs they came from).

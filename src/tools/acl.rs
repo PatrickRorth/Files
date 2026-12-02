@@ -121,6 +121,9 @@ pub fn applies_words(inherit: &str, propagation: &str, is_dir: bool) -> String {
 }
 
 pub fn read(path: &str) -> Result<Acl, String> {
+    if matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return Err(format!("Files can't find “{path}”. Check the spelling and try again."));
+    }
     let is_dir = std::path::Path::new(path).is_dir();
     let script = r#"$ErrorActionPreference='Stop'
 $a = Get-Acl -LiteralPath $env:FILES_ARG_PATH
@@ -186,5 +189,12 @@ mod tests {
         assert!(!acl.owner.is_empty());
         assert!(!acl.rules.is_empty());
         assert!(acl.is_dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn missing_path_gets_a_plain_message() {
+        let e = read("C:\\does-not-exist-files-test\\x.txt").unwrap_err();
+        assert!(e.starts_with("Files can't find"), "{e}");
     }
 }

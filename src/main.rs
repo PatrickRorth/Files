@@ -917,8 +917,8 @@ async fn tool_who_locks(path: String) -> Res<Vec<tools::locks::Locker>> {
 }
 
 #[tauri::command]
-async fn tool_end_process(pid: u32, started: u64) -> Res<()> {
-    blocking(move || tools::locks::end_process(pid, started)).await
+async fn tool_end_process(pid: u32, started: String) -> Res<()> {
+    blocking(move || tools::locks::end_process(pid, &started)).await
 }
 
 /// Tool 5: renames many items at once, all or nothing.

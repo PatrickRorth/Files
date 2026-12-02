@@ -2553,13 +2553,14 @@ function openRenamer(ctx = {}){
       let stem = keepExt ? e.name.slice(0, e.name.lastIndexOf('.')) : e.name;
       const extn = keepExt ? e.name.slice(e.name.lastIndexOf('.')) : '';
       if (re) stem = stem.replace(re, repl);
-      const c = v('rCaseTo').value;
-      if (c === 'lower') stem = stem.toLowerCase(); else if (c === 'upper') stem = stem.toUpperCase(); else if (c === 'title') stem = title(stem);
       const num = pad(start + i, dig), nm = v('rNum').value;
       if (nm === 'only') stem = num; else if (nm === 'pre') stem = num + ' ' + stem; else if (nm === 'suf') stem = stem + ' ' + num;
       const dt = v('rDate').value;
       if (dt === 'pre') stem = ymd(e.modified) + ' ' + stem; else if (dt === 'suf') stem = stem + ' ' + ymd(e.modified);
       stem = v('rPre').value + stem + v('rSuf').value;
+      // Letter case applies to the whole new name, including added text (not the extension).
+      const c = v('rCaseTo').value;
+      if (c === 'lower') stem = stem.toLowerCase(); else if (c === 'upper') stem = stem.toUpperCase(); else if (c === 'title') stem = title(stem);
       return {e, name:(stem + extn).trim()};
     });
     const seen = new Map();

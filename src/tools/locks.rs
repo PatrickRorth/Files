@@ -7,8 +7,9 @@ use std::path::Path;
 #[serde(rename_all = "camelCase")]
 pub struct Locker {
     pub pid: u32,
-    /// Process start time (FILETIME as u64), so "End program" can't hit a new process that reused the PID.
-    pub started: u64,
+    /// Process start time (FILETIME), so "End program" can't hit a new process that reused the PID.
+    /// Sent as text: the 18-digit number doesn't survive as a JavaScript number.
+    pub started: String,
     pub name: String,
     pub service: String,
     pub path: String,
@@ -123,7 +124,7 @@ pub fn who_locks(path: &str) -> Result<Vec<Locker>, String> {
                     };
                     Locker {
                         pid,
-                        started: ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64,
+                        started: (((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64).to_string(),
                         name: wstr(&p.strAppName),
                         service: wstr(&p.strServiceShortName),
                         path: image_path(pid),
@@ -143,7 +144,8 @@ pub fn who_locks(path: &str) -> Result<Vec<Locker>, String> {
 
 /// Ends a process, but only if it is still the one that was listed (same PID and start time).
 #[cfg(windows)]
-pub fn end_process(pid: u32, started: u64) -> Result<(), String> {
+pub fn end_process(pid: u32, started: &str) -> Result<(), String> {
+    let started: u64 = started.trim().parse().map_err(|_| "That program has already closed.".to_string())?;
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
     use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE};
     if pid == std::process::id() {
@@ -175,7 +177,7 @@ pub fn who_locks(_: &str) -> Result<Vec<Locker>, String> {
 }
 
 #[cfg(not(windows))]
-pub fn end_process(_: u32, _: u64) -> Result<(), String> {
+pub fn end_process(_: u32, _: &str) -> Result<(), String> {
     Err("This tool needs Windows.".into())
 }
 
@@ -194,6 +196,28 @@ mod tests {
         drop(held);
         let list = who_locks(p.to_str().unwrap()).unwrap();
         assert!(!list.iter().any(|l| l.is_self));
+        std::fs::remove_file(&p).ok();
+    }
+
+    #[test]
+    fn ends_another_program_holding_a_file() {
+        let p = std::env::temp_dir().join(format!("files-lock-other-{}.txt", std::process::id()));
+        std::fs::write(&p, b"locked").unwrap();
+        let script = format!("$f=[IO.File]::Open('{}','Open','ReadWrite','None'); Start-Sleep 60", p.display());
+        let mut child = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", &script]).spawn().unwrap();
+        let mut found = None;
+        for _ in 0..50 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            if let Some(l) = who_locks(p.to_str().unwrap()).unwrap().into_iter().find(|l| l.pid == child.id()) {
+                found = Some(l);
+                break;
+            }
+        }
+        let l = found.expect("the child process should be listed");
+        assert!(end_process(l.pid, "1").is_err(), "a wrong start time must not end the program");
+        end_process(l.pid, &l.started).unwrap();
+        child.wait().unwrap();
+        assert!(!who_locks(p.to_str().unwrap()).unwrap().iter().any(|x| x.pid == l.pid));
         std::fs::remove_file(&p).ok();
     }
 }

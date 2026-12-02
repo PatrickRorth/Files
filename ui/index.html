@@ -503,6 +503,15 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 .rprev .new.chg{color:var(--fg);font-weight:600}
 .rprev .ic{width:12px;height:12px;color:var(--fg3)}
 .rprev .why{color:var(--danger);font-size:11.5px}
+.dgroups{display:flex;flex-direction:column;gap:8px;overflow:auto;min-height:0;flex:1}
+.dgroup{border:1px solid var(--line);border-radius:10px;background:var(--side)}
+.dgroup > div:first-child{display:flex;gap:10px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--line);font-size:12.5px;font-weight:600}
+.dgroup > div:first-child span{color:var(--fg3);font-weight:400}
+.dfile{display:grid;grid-template-columns:20px minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:4px 12px;font-size:12.5px}
+.dfile span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.dfile .dm{color:var(--fg3);font-size:12px;white-space:nowrap}
+.dfile.on{background:color-mix(in srgb, var(--danger) 10%, transparent)}
+.dfile .btn{height:22px;padding:0 6px}
 /* Split view: two folder panes side by side or stacked */
 .panes{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .pslot{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;position:relative}
@@ -2153,6 +2162,7 @@ const TOOLS = [
   {id:'image', label:'Convert images', icon:'image', open:ctx => openImageConv(ctx)},
   {id:'locks', label:'Who is using this file?', icon:'lock', open:ctx => openLocks(ctx)},
   {id:'rename', label:'Rename many', icon:'pencil', open:ctx => openRenamer(ctx)},
+  {id:'dupes', label:'Find duplicates', icon:'copy', open:ctx => openDupes(ctx)},
 ];
 let toolCleanup = null, toolDrop = null, jobSeq = Math.floor(Date.now() % 1e9);
 const toolJobs = new Map();
@@ -2169,7 +2179,7 @@ function toolsMenu(){
 // Tools offered when right-clicking `es`.
 function toolItemsFor(es){
   const out = [];
-  if (es.length === 1 && es[0].dir && !es[0].trashId && isPath(es[0].path)) out.push({label:'Folder size map', icon:'size', run:() => openTool('sizemap', {path:es[0].path})});
+  if (es.length === 1 && es[0].dir && !es[0].trashId && isPath(es[0].path)) out.push({label:'Folder size map', icon:'size', run:() => openTool('sizemap', {path:es[0].path})}, {label:'Find duplicates', icon:'copy', run:() => openTool('dupes', {path:es[0].path})});
   es = es.filter(e => !e.trashId && !e.drive && !e.place);
   const files = es.filter(e => !e.dir);
   if (files.length === 1 && es.length === 1) out.push({label:'Check hash', icon:'shield', run:() => openTool('hash', {path:files[0].path})});
@@ -2559,6 +2569,79 @@ function openRenamer(ctx = {}){
     } catch (e){ err(e); $w('#rGo').disabled = false; }
   };
   draw(); v('rFind').focus();
+}
+
+/* Tool 6: Find duplicates */
+function openDupes(ctx = {}){
+  let groups = [], picked = new Set();
+  const w = toolWindow('Find duplicates', 'copy', `
+    <div class="trow" style="align-items:flex-end"><label class="tfield" style="flex:1"><span>Look in</span><input id="dPath" spellcheck="false" autocomplete="off"></label>
+      <label class="tfield"><span>Smallest file</span><select id="dMin"><option value="1">Any size</option><option value="102400">100 KB</option><option value="1048576" selected>1 MB</option><option value="10485760">10 MB</option><option value="104857600">100 MB</option></select></label>
+      <button class="btn primary" id="dGo">Find</button><button class="btn" id="dStop" hidden>Stop</button></div>
+    <div class="trow"><span class="tprog" id="dProg" hidden><i></i></span><span class="thint" id="dState"></span></div>
+    <div id="dRes" class="zres" hidden>
+      <div class="trow"><span class="tbig" id="dSum" style="font-size:13.5px"></span></div>
+      <div class="trow" id="dPickRow"><span class="thint">Select copies to remove:</span><button class="btn sm" data-dpick="newest">Keep the newest in each group</button><button class="btn sm" data-dpick="oldest">Keep the oldest</button><button class="btn sm" data-dpick="none">Clear</button></div>
+      <div class="dgroups" id="dList"></div>
+      <div class="trow" id="dDelRow"><button class="btn danger" id="dDel" disabled>Move selected to the Recycle Bin</button><span class="thint">Files always keeps at least one copy in each group.</span></div>
+    </div>`, cancelJob);
+  w.classList.add('wide');
+  const $w = q => w.querySelector(q);
+  $w('#dPath').value = ctx.path || curFolder() || '';
+  toolDrop = paths => { if (paths[0]){ $w('#dPath').value = paths[0]; $w('#dGo').click(); } };
+  const ffmt = t => t ? new Date(t).toLocaleString(undefined, {year:'numeric', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
+  function draw(){
+    const wasted = groups.reduce((a, g) => a + g.size * (g.files.length - 1), 0);
+    $w('#dSum').innerHTML = groups.length ? `${plural(groups.length, 'group')} of identical files · <span class="badge na">${fmtSize(wasted)} can be freed</span>` : `<span class="badge ok">${ic('check')}No duplicates</span> found here.`;
+    $w('#dList').innerHTML = groups.slice(0, 500).map((g, gi) => `<div class="dgroup"><div>${plural(g.files.length, 'copy', 'copies')} of ${esc(baseName(g.files[0].path))} <span>${fmtSize(g.size)} each</span></div>${g.files.map((f, fi) => `<label class="dfile${picked.has(f.path) ? ' on' : ''}"><input type="checkbox" data-df="${gi}:${fi}" ${picked.has(f.path) ? 'checked' : ''}><span title="${esc(f.path)}">${esc(f.path)}</span><span class="dm">${ffmt(f.modified)}</span><button class="btn sm" data-dshow="${esc(f.path)}" title="Show in Files">${ic('open')}</button></label>`).join('')}</div>`).join('')
+      + (groups.length > 500 ? `<div class="zmore">…and ${plural(groups.length - 500, 'more group')}</div>` : '');
+    const size = groups.reduce((a, g) => a + g.size * g.files.filter(f => picked.has(f.path)).length, 0);
+    $w('#dPickRow').hidden = $w('#dDelRow').hidden = !groups.length;
+    $w('#dDel').disabled = !picked.size;
+    $w('#dDel').textContent = picked.size ? `Move ${plural(picked.size, 'copy', 'copies')} to the Recycle Bin (${fmtSize(size)})` : 'Move selected to the Recycle Bin';
+  }
+  w.addEventListener('change', ev => {
+    const c = ev.target.closest('[data-df]'); if (!c) return;
+    const [gi, fi] = c.dataset.df.split(':').map(Number), g = groups[gi], f = g.files[fi];
+    if (c.checked && g.files.every(x => x === f || picked.has(x.path))){ c.checked = false; return toast('Keep at least one copy in each group.', true); }
+    if (c.checked) picked.add(f.path); else picked.delete(f.path);
+    draw();
+  });
+  w.addEventListener('click', async ev => {
+    const sh = ev.target.closest('[data-dshow]');
+    if (sh){ ev.preventDefault(); const p = sh.dataset.dshow; closeModal(); return go(parentOf(p), {select:p}); }
+    const pk = ev.target.closest('[data-dpick]');
+    if (pk){
+      picked.clear();
+      if (pk.dataset.dpick !== 'none') groups.forEach(g => { const keep = g.files.reduce((a, b) => (pk.dataset.dpick === 'newest' ? b.modified > a.modified : b.modified < a.modified) ? b : a); g.files.forEach(f => { if (f !== keep) picked.add(f.path); }); });
+      return draw();
+    }
+  });
+  $w('#dDel').onclick = async () => {
+    const paths = [...picked]; if (!paths.length) return;
+    $w('#dDel').disabled = true;
+    try {
+      await invoke('trash_items', {paths});
+      groups = groups.map(g => ({...g, files:g.files.filter(f => !picked.has(f.path))})).filter(g => g.files.length > 1);
+      toast(`Moved ${plural(paths.length, 'copy', 'copies')} to the Recycle Bin`); picked.clear(); draw(); S.cache.clear(); refresh({keep:true, quiet:true});
+    } catch (e){ err(e); draw(); }
+  };
+  $w('#dStop').onclick = cancelJob;
+  $w('#dPath').addEventListener('keydown', ev => { if (ev.key === 'Enter') $w('#dGo').click(); });
+  $w('#dGo').onclick = async () => {
+    const p = normalizeTyped($w('#dPath').value);
+    if (!p) return toast('Type the folder to search.', true);
+    $w('#dGo').disabled = true; $w('#dStop').hidden = false; $w('#dRes').hidden = true; picked.clear();
+    try {
+      const r = await runJob('tool_dupes_scan', {path:p, minSize:+$w('#dMin').value}, $w('#dProg'), $w('#dState'),
+        pr => pr.total ? `Comparing files · ${fmtSize(pr.done)} of ${fmtSize(pr.total)}` : `Listing files… ${pr.done.toLocaleString()}`);
+      groups = r.groups;
+      $w('#dState').textContent = `Checked ${plural(r.scanned, 'file')}${r.partial ? ' (stopped early)' : ''}.`;
+      $w('#dRes').hidden = false; draw();
+    } catch (e){ $w('#dState').textContent = ''; err(e); }
+    finally { $w('#dGo').disabled = false; $w('#dStop').hidden = true; }
+  };
+  if (ctx.path) $w('#dGo').click(); else $w('#dPath').focus();
 }
 
 /* ---------- Command palette ---------- */

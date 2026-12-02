@@ -128,7 +128,7 @@ Total: roughly 25–30 hours.
 - [x] 3. Image converter
 - [x] 4. Who is locking this file?
 - [x] 5. Bulk rename
-- [ ] 6. Duplicate finder
+- [x] 6. Duplicate finder
 - [ ] 7. Folder compare
 - [ ] 8. Permissions
 
@@ -159,3 +159,7 @@ Total: roughly 25–30 hours.
   change extensions. Live preview flags empty, invalid, reserved, duplicate and already-used names and blocks the
   button. Rust renames through temporary names (swaps and case-only changes work) and rolls back on any failure.
   Next: tool 6 (Duplicate finder).
+- 2026-12-02: tool 6 done (`src/tools/dupes.rs`). Size → SHA-256 of first 64 KB → full SHA-256; minimum size
+  filter; groups sorted by space freed; "keep newest/oldest" quick picks; can never select every copy in a group;
+  selected copies go to the Recycle Bin. Unit test includes a same-size, same-start file that differs at the end.
+  Next: tool 7 (Folder compare).

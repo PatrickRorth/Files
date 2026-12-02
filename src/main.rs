@@ -927,6 +927,26 @@ async fn tool_rename_many(pairs: Vec<tools::rename::Pair>) -> Res<Vec<String>> {
     blocking(move || tools::rename::rename_many(&pairs)).await
 }
 
+/// Tool 6: finds identical files under a folder.
+#[tauri::command]
+async fn tool_dupes_scan(
+    app: tauri::AppHandle,
+    jobs: tauri::State<'_, tools::jobs::Jobs>,
+    path: String,
+    min_size: u64,
+    job: u64,
+) -> Res<tools::dupes::DupResult> {
+    let jobs = jobs.inner().clone();
+    let flag = jobs.start(job);
+    let r = blocking(move || {
+        let mut rep = tools::jobs::Reporter::new(Some(app), job);
+        tools::dupes::find(&path, min_size, &flag, &mut rep)
+    })
+    .await;
+    jobs.finish(job);
+    r
+}
+
 /* ---------- Recycle Bin ---------- */
 
 
@@ -1395,7 +1415,8 @@ fn main() {
             tool_image_convert,
             tool_who_locks,
             tool_end_process,
-            tool_rename_many
+            tool_rename_many,
+            tool_dupes_scan
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");

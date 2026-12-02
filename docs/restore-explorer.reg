@@ -1,0 +1,17 @@
+Windows Registry Editor Version 5.00
+
+; Puts File Explorer back as the program that opens folders, if Files can't do it for you
+; (Settings -> Default file manager does the same, and restores any earlier custom setting exactly).
+; Double-click this file, then sign out and in again if a folder still opens in Files.
+
+[-HKEY_CURRENT_USER\Software\Classes\Directory\shell\openinfiles]
+[-HKEY_CURRENT_USER\Software\Classes\Drive\shell\openinfiles]
+
+[HKEY_CURRENT_USER\Software\Classes\Directory\shell]
+@=-
+
+[HKEY_CURRENT_USER\Software\Classes\Drive\shell]
+@=-
+
+[-HKEY_CURRENT_USER\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}]
+[-HKEY_CURRENT_USER\Software\Files\DefaultFileManager]

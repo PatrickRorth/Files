@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod broker;
+mod default_fm;
 mod identity;
 mod shell;
 mod tools;
@@ -1279,7 +1280,61 @@ fn show_in_explorer(path: String) -> Res<()> {
 #[tauri::command]
 fn new_window() -> Res<()> {
     let exe = std::env::current_exe().map_err(friendly)?;
-    std::process::Command::new(exe).spawn().map(|_| ()).map_err(friendly)
+    // Its own process, so it skips the "one Files" check that would hand it back to this one.
+    std::process::Command::new(exe).arg("--new-window").spawn().map(|_| ()).map_err(friendly)
+}
+
+/* ---------- Files as the default file manager ---------- */
+
+/// The paths files.exe was started with, handed to the window once.
+struct StartRequest(std::sync::Mutex<Option<default_fm::OpenRequest>>);
+
+#[tauri::command]
+fn startup_request(state: tauri::State<'_, StartRequest>) -> Option<default_fm::OpenRequest> {
+    state.0.lock().ok().and_then(|mut r| r.take())
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct OpenEvent {
+    window: String,
+    paths: Vec<String>,
+    select: Option<String>,
+}
+
+/// Another start of files.exe (a folder double-clicked, Win+E): open it in the window used last.
+fn open_in_running(app: &tauri::AppHandle, argv: Vec<String>, cwd: String) {
+    use tauri::{Emitter, Manager};
+    let req = default_fm::parse_args(&argv, Path::new(&cwd));
+    if let Some(e) = req.explorer {
+        return default_fm::run_explorer(&e);
+    }
+    let wins = app.webview_windows();
+    let Some(w) = wins.values().find(|w| w.is_focused().unwrap_or(false)).or_else(|| wins.get("main")).or_else(|| wins.values().next()).cloned() else { return };
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
+    let _ = app.emit("open-request", OpenEvent { window: w.label().to_string(), paths: req.paths, select: req.select });
+}
+
+#[tauri::command]
+fn default_fm_status() -> default_fm::Status {
+    default_fm::status()
+}
+
+#[tauri::command]
+async fn default_fm_set(on: bool) -> Res<default_fm::Status> {
+    blocking(move || if on { default_fm::enable() } else { default_fm::disable() }).await
+}
+
+/// "Open in File Explorer": starts Explorer itself, even when folders are set to open in Files.
+#[tauri::command]
+fn open_in_explorer(path: String) -> Res<()> {
+    #[cfg(windows)]
+    default_fm::run_explorer(&[path]);
+    #[cfg(not(windows))]
+    open::that_detached(&path).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Hands a drag that left Files's window over to Windows, so files can be dropped in other apps.
@@ -1389,8 +1444,22 @@ fn main() {
         trust_cloud_download(&args[2]);
         return;
     }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let request = default_fm::parse_args(&args, &cwd);
+    if let Some(e) = &request.explorer {
+        // Control Panel, shell: folders and the like: File Explorer shows those, not Files.
+        default_fm::run_explorer(e);
+        return;
+    }
+    let separate = args.iter().any(|a| a == "--new-window");
     let thumbs = shell::thumb_pool(4);
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if !separate {
+        // Only one Files: a second start (a folder double-clicked, Win+E) opens in the running one.
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| open_in_running(app, argv, cwd)));
+    }
+    builder
+        .manage(StartRequest(std::sync::Mutex::new(Some(request))))
         .manage(Watch(std::sync::Mutex::new(None)))
         .manage(Brokers::default())
         .manage(tools::jobs::Jobs::default())
@@ -1482,7 +1551,11 @@ fn main() {
             tool_acl,
             tool_robocopy_plan,
             tool_robocopy,
-            pick_folder
+            pick_folder,
+            startup_request,
+            default_fm_status,
+            default_fm_set,
+            open_in_explorer
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");

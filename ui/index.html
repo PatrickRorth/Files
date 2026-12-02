@@ -2002,7 +2002,7 @@ function buildBgMenu(dest, clip, sh){
     {label:'Refresh', icon:'refresh', kbd:'F5', run:() => refresh({keep:true})},
     {label:S.hidden ? 'Hide hidden items' : 'Show hidden items', icon:'eye', kbd:'Ctrl+H', run:() => act('hidden')}, '-');
   if (dest){
-    items.push({label:'Open in Terminal', icon:'terminal', run:() => openTerminal(dest)}, {label:'Open in File Explorer', icon:'folder', run:() => invoke('open_path', {path:dest}).catch(err)});
+    items.push({label:'Open in Terminal', icon:'terminal', run:() => openTerminal(dest)}, {label:'Open in File Explorer', icon:'folder', run:() => invoke('open_in_explorer', {path:dest}).catch(err)});
     g.open.forEach(s => { const it = shellItem(s, iconFor(s.label, 'open')); if (it) items.push(it); });
     items.push({label:'Copy path', icon:'link', run:() => copyText(dest, 'Path copied')},
       {label:S.pins.some(p => samePath(p, dest)) ? 'Remove from Favorites' : 'Add to Favorites', icon:'pin', run:() => pinToggle(dest)}, '-',
@@ -2126,6 +2126,10 @@ function settingsSections(){
     {id:'deleting', label:'Deleting', icon:'trash', desc:'What happens when you delete.', rows:[
       r('Ask before moving to the Recycle Bin', 'Permanent deletes always ask.', sw(SET.confirmTrash, 'data-toggle="confirmTrash"'), 'confirm delete recycle bin'),
     ]},
+    {id:'default', label:'Default file manager', icon:'pc', desc:'Let Files open folders instead of File Explorer.', rows:[
+      r('Open folders in Files', 'Double-clicking a folder or drive, and Win+E, open Files. Control Panel and other special places still open in File Explorer. Turning this off puts File Explorer back exactly as it was.', S.dfm ? sw(S.dfm.enabled, 'data-dfm="1"') : '<span class="thint">Checking…</span>', 'default explorer stifinder replace win+e open folders'),
+      ...(S.dfm && S.dfm.otherExe ? [r('Folders open another copy of Files', esc(S.dfm.otherExe), `<button class="btn sm" data-dfmfix="1">Use this copy</button>`, 'path exe')] : []),
+    ]},
     {id:'copying', label:'Copy and move', icon:'copy', desc:'How Files copies and moves files and folders.', rows:[
       r('Copy and move with', 'Ask each time, or always use the same way. Robocopy first opens a window with options.', seg('copyMethod', [['ask','Ask each time'],['normal','Normal'],['robocopy','Robocopy']]), 'robocopy copy move paste drag drop'),
     ]},
@@ -2179,6 +2183,7 @@ function renderSettings(){
 function openSettings(sec){
   hideMenu();
   if (typeof sec === 'string') setSec = sec;
+  if (TAURI) invoke('default_fm_status').then(st => { S.dfm = st; if ($('.settings')) renderSettings(); }).catch(() => {});
   const m = $('#modal');
   if (m.hidden || !$('.settings')){
     setQuery = '';
@@ -2196,6 +2201,12 @@ function openSettings(sec){
       if (st){ const k = st.dataset.set; let v = st.dataset.val; if (v === 'true' || v === 'false') v = v === 'true'; SET[k] = v; return settingsChanged(); }
       const t = e.target.closest('[data-toggle]');
       if (t){ const k = t.dataset.toggle; if (k === 'hidden'){ S.hidden = !S.hidden; S.tree.clear(); } else SET[k] = !SET[k]; return settingsChanged(); }
+      const df = e.target.closest('[data-dfm], [data-dfmfix]');
+      if (df && S.dfm){
+        const on = df.dataset.dfmfix ? true : !S.dfm.enabled;
+        invoke('default_fm_set', {on}).then(st => { S.dfm = st; renderSettings(); toast(on ? 'Folders now open in Files. Try a folder on the desktop or Win+E.' : 'File Explorer is back as it was.'); }).catch(err);
+        return;
+      }
       if (e.target.closest('[data-idadd]')) return editIdentity(null, () => openSettings('identities'));
       const ie = e.target.closest('[data-idedit]');
       if (ie){ const x = identOf(ie.dataset.idedit); if (x) editIdentity(x, () => openSettings('identities')); return; }
@@ -2981,7 +2992,7 @@ function commands(){
     {label:'Settings', icon:'settings', kbd:'Ctrl+,', run:openSettings},
     {label:'New tab', icon:'tab', kbd:'Ctrl+T', run:() => act('newtab')},
     {label:'New window', icon:'open', kbd:'Ctrl+N', run:() => invoke('new_window').catch(err)},
-    {label:'Open in File Explorer', icon:'folder', run:() => invoke('open_path', {path:dest}).catch(err), ok:!!dest},
+    {label:'Open in File Explorer', icon:'folder', run:() => invoke('open_in_explorer', {path:dest}).catch(err), ok:!!dest},
     {label:'Open in Terminal', icon:'terminal', run:() => openTerminal(dest), ok:!!dest},
     {label:'Go to This PC', icon:'pc', run:() => go(PC)},
     {label:'Go to Recycle Bin', icon:'trash', run:() => go(TRASH)},
@@ -3450,6 +3461,27 @@ window.addEventListener('focus', () => {
 });
 
 /* ---------- Boot ---------- */
+/* ---------- Opened from Windows (folders, Win+E, files.exe <path>) ---------- */
+const MY_WINDOW = (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.metadata && window.__TAURI_INTERNALS__.metadata.currentWindow && window.__TAURI_INTERNALS__.metadata.currentWindow.label) || 'main';
+// Opens the asked-for folders as tabs (or switches to a tab already showing one). Returns the item to select.
+function takeRequest(r){
+  const want = r.select ? [parentOf(r.select)].filter(Boolean) : (r.paths || []);
+  for (const p of want){
+    const i = S.tabs.findIndex(t => { const pn = t.panes[t.active] || t.panes[0]; return !pn.q && isPath(pn.loc) && samePath(pn.loc, p); });
+    if (i >= 0) S.tab = i; else { S.tabs.push(mkTab(p)); S.tab = S.tabs.length - 1; }
+    track(p);
+  }
+  if (want.length) persist();
+  return want.length;
+}
+if (TAURI && TAURI.event) TAURI.event.listen('open-request', async ev => {
+  const r = ev.payload; if (r.window !== MY_WINDOW) return;
+  if (!$('#modal').hidden) closeModal();
+  if (!takeRequest(r)) return act('newtab');
+  await refresh();
+  if (r.select) selectKeys([r.select]);
+});
+
 (async function boot(){
   restore();
   applySettings();
@@ -3460,7 +3492,10 @@ window.addEventListener('focus', () => {
   if (!TAURI){ S.error = 'Files has to run as the desktop app to read your files. Start it with cargo run.'; render(); return; }
   await Promise.all([loadPlaces(), loadDrives(), loadIdentities()]);
   if (SET.start === 'home'){ const h = S.places.find(p => p.id === 'home'); if (h) S.tabs = [mkTab(h.path)]; }
+  const req = await invoke('startup_request').catch(() => null);
+  if (req) takeRequest(req);
   await refresh();
+  if (req && req.select) selectKeys([req.select]);
   main.focus({preventScroll:true});
 })();
 })();

@@ -130,7 +130,7 @@ Total: roughly 40–45 hours.
 
 ## Progress
 
-- [ ] 1. Files replaces File Explorer
+- [x] 1. Files replaces File Explorer
 - [ ] 2. Copy queue and conflicts
 - [ ] 3. Undo (Ctrl+Z)
 - [ ] 4. Quick look (Space)
@@ -147,3 +147,14 @@ Total: roughly 40–45 hours.
 ## Where we stopped
 
 - 2026-12-02: plan written. Next: feature 1 (Files replaces File Explorer).
+- 2026-12-02: feature 1 done (`src/default_fm.rs`). `files.exe <folder>`, `/select,<file>` and relative paths open
+  tabs; a second start hands its request to the running Files (`tauri-plugin-single-instance`; "New window"
+  passes `--new-window` to stay its own process). Control Panel, `shell:` and unknown paths go to explorer.exe.
+  Settings → Default file manager switches HKCU `Directory`/`Drive` default verb `openinfiles` and Win+E
+  (CLSID {52205fd8…} opennewwindow) to Files, backing up what was there under `HKCU\Software\Files`; off restores
+  it exactly (checked on this PC: WizTree entries untouched, keys removed). "Open in File Explorer" now always
+  starts explorer.exe. `docs/restore-explorer.reg` undoes it by hand. Tested: path, /select, hand-off to the running
+  Files, Control Panel to Explorer, `start "" <folder>` (= double-click) opens Files, `explorer.exe <folder>` still
+  opens Explorer (so programs that run explorer.exe directly, and "Show in folder" in browsers, keep using
+  Explorer — Windows doesn't route those through the folder verb). Not tested: Win+E (the simulated key didn't
+  reach the locked desktop). Next: feature 2 (Copy queue and conflicts).

@@ -15,6 +15,7 @@ dirs = "5"
 fs2 = "0.4"
 open = "5"
 trash = "5"
+tauri-plugin-single-instance = "2"
 notify = "6"
 drag = "2"
 png = "0.17"
@@ -24,7 +25,7 @@ md-5 = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "ico", "tiff"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Shell", "Win32_Security", "Win32_Security_Credentials", "Win32_System_RestartManager", "Win32_System_Threading"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Shell", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Registry", "Win32_System_RestartManager", "Win32_System_Threading"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem"] }
 
 [features]

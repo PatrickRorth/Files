@@ -28,6 +28,13 @@ target-dir = "C:/Users/<you>/AppData/Local/files-build"
 - `tauri.conf.json` — window setup (frameless, size) and file access for previews.
 - `capabilities/default.json` — what the UI may do with the window.
 
+## Use Files instead of File Explorer
+
+Settings → **Default file manager** → *Open folders in Files*. Double-clicking a folder or drive and Win+E then open
+Files (in the running window, as a new tab). Control Panel and other special places still open in File Explorer.
+Turning it off restores File Explorer exactly; [docs/restore-explorer.reg](docs/restore-explorer.reg) does the same by
+double-click. `files.exe <folder>` and `files.exe /select,<file>` work like `explorer.exe`.
+
 ## Tools
 
 The wrench button in the toolbar, the command palette (Ctrl+K) and right-click → Tools open these:

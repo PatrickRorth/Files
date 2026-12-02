@@ -910,6 +910,17 @@ async fn tool_image_convert(
     r
 }
 
+/// Tool 4: programs that have a file (or files in a folder) open.
+#[tauri::command]
+async fn tool_who_locks(path: String) -> Res<Vec<tools::locks::Locker>> {
+    blocking(move || tools::locks::who_locks(&path)).await
+}
+
+#[tauri::command]
+async fn tool_end_process(pid: u32, started: u64) -> Res<()> {
+    blocking(move || tools::locks::end_process(pid, started)).await
+}
+
 /* ---------- Recycle Bin ---------- */
 
 
@@ -1375,7 +1386,9 @@ fn main() {
             tool_sizemap_top,
             tool_sizemap_forget,
             tool_sizemap_close,
-            tool_image_convert
+            tool_image_convert,
+            tool_who_locks,
+            tool_end_process
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");

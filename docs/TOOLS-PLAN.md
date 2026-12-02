@@ -126,7 +126,7 @@ Total: roughly 25–30 hours.
 - [x] 1. Hash check
 - [x] 2. Folder size map
 - [x] 3. Image converter
-- [ ] 4. Who is locking this file?
+- [x] 4. Who is locking this file?
 - [ ] 5. Bulk rename
 - [ ] 6. Duplicate finder
 - [ ] 7. Folder compare
@@ -150,3 +150,7 @@ Total: roughly 25–30 hours.
   folder, keep both or replace. JPG puts transparency on white. Unit test converts a PNG to every format and back.
   Right-click images → Tools → Convert. Not done: HEIC input (needs Windows' WIC codec). Next: tool 4 (Who is
   locking this file?).
+- 2026-12-02: tool 4 done (`src/tools/locks.rs`). Restart Manager lists programs holding a file (or up to 5000
+  files in a folder) with name, kind, PID and exe path. "End program" needs two clicks and only ends the process
+  if its start time still matches; Windows-critical processes and Files itself can't be ended. Unit test locks a
+  file from the test process and finds it. Next: tool 5 (Bulk rename).

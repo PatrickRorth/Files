@@ -482,6 +482,12 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 .ires{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 14px;font-size:12.5px;align-items:center}
 .ires .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ires .sz{color:var(--fg2);font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.lklist{display:flex;flex-direction:column;gap:8px}
+.lkrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--side)}
+.lkrow b{font-size:13.5px}
+.lkrow .meta{grid-column:1;color:var(--fg3);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lkrow .btns{grid-column:2;grid-row:1 / span 2;display:flex;gap:6px}
+.btn.danger.armed{background:var(--danger);color:var(--label-fg);border-color:var(--danger)}
 /* Split view: two folder panes side by side or stacked */
 .panes{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .pslot{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;position:relative}
@@ -642,6 +648,7 @@ const ICONS = {
   pc:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>', drive:'<rect x="3" y="7" width="18" height="10" rx="2.5"/><path d="M17 12h.01M3 13h18"/>',
   terminal:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>', eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   cmd:'<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>',
+  lock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   wrench:'<path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8V20h3.2l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.6 2.6-2.4-.5-.5-2.4z"/>',
   shield:'<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
   size:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'
@@ -2129,6 +2136,7 @@ const TOOLS = [
   {id:'hash', label:'Check hash', icon:'shield', open:ctx => openHash(ctx)},
   {id:'sizemap', label:'Folder size map', icon:'size', open:ctx => openSizemap(ctx)},
   {id:'image', label:'Convert images', icon:'image', open:ctx => openImageConv(ctx)},
+  {id:'locks', label:'Who is using this file?', icon:'lock', open:ctx => openLocks(ctx)},
 ];
 let toolCleanup = null, toolDrop = null, jobSeq = Math.floor(Date.now() % 1e9);
 const toolJobs = new Map();
@@ -2149,6 +2157,7 @@ function toolItemsFor(es){
   es = es.filter(e => !e.trashId && !e.drive && !e.place);
   const files = es.filter(e => !e.dir);
   if (files.length === 1 && es.length === 1) out.push({label:'Check hash', icon:'shield', run:() => openTool('hash', {path:files[0].path})});
+  if (es.length === 1) out.push({label:'Who is using this?', icon:'lock', run:() => openTool('locks', {path:es[0].path})});
   const imgs = files.filter(e => IMG_IN.has(ext(e.name)));
   if (imgs.length) out.push({label:imgs.length === 1 ? 'Convert image' : `Convert ${imgs.length} images`, icon:'image', run:() => openTool('image', {paths:imgs.map(e => e.path)})});
   if (files.length === 2 && es.length === 2) out.push({label:'Compare these two files', icon:'shield', run:() => openTool('hash', {path:files[0].path, path2:files[1].path})});
@@ -2396,6 +2405,55 @@ function openImageConv(ctx = {}){
   };
   w.addEventListener('click', ev => { const b = ev.target.closest('[data-ishow]'); if (b){ const p = b.dataset.ishow; closeModal(); go(parentOf(p), {select:p}); } });
   drawList(); syncOpts();
+}
+
+/* Tool 4: Who is using this file? */
+const LOCK_KIND = {window:'Program', app:'Program', service:'Windows service', explorer:'Windows Explorer', console:'Command window', critical:'Part of Windows', unknown:'Program'};
+function openLocks(ctx = {}){
+  const sel = selected().filter(e => !e.trashId && !e.drive && !e.place);
+  const w = toolWindow('Who is using this file?', 'lock', `
+    <p class="thint" style="margin:0">When Windows says a file is open in another program, this shows which one. You can then close it there, or end it here.</p>
+    <div class="trow" style="align-items:flex-end"><label class="tfield" style="flex:1"><span>File or folder</span><input id="kPath" spellcheck="false" autocomplete="off" placeholder="Path to the file"></label><button class="btn primary" id="kGo">Check</button></div>
+    <div id="kOut"></div>`);
+  const $w = q => w.querySelector(q);
+  $w('#kPath').value = ctx.path || (sel[0] ? sel[0].path : '');
+  toolDrop = paths => { if (paths[0]){ $w('#kPath').value = paths[0]; $w('#kGo').click(); } };
+  let list = [];
+  const draw = () => {
+    const out = $w('#kOut');
+    if (!list.length){ out.innerHTML = `<div class="tbox"><div class="tbig"><span class="badge ok">${ic('check')}Not in use</span> No program has this open right now. You can rename, move or delete it.</div></div>`; return; }
+    out.innerHTML = `<div class="tbox"><div class="tbig"><span class="badge bad">${ic('lock')}In use</span> ${list.length === 1 ? '1 program has' : list.length + ' programs have'} it open.</div></div><div class="lklist" style="margin-top:10px">${list.map((l, i) => {
+      const blocked = l.isSelf || l.kind === 'critical';
+      return `<div class="lkrow"><b>${esc(l.name || baseName(l.path) || 'Unknown program')}${l.isSelf ? ' (Files itself)' : ''}</b>
+        <span class="meta" title="${esc(l.path)}">${esc(LOCK_KIND[l.kind] || 'Program')}${l.service ? ' · ' + esc(l.service) : ''} · PID ${l.pid}${l.path ? ' · ' + esc(l.path) : ''}</span>
+        <span class="btns">${l.path ? `<button class="btn sm" data-kshow="${i}">${ic('folder')}Show</button>` : ''}${blocked ? '' : `<button class="btn sm danger" data-kend="${i}">${ic('x')}End program</button>`}</span></div>`;
+    }).join('')}</div>${list.some(l => l.kind === 'explorer') ? '<p class="thint">Ending Windows Explorer closes the taskbar and Explorer windows for a moment; Windows starts it again.</p>' : ''}`;
+  };
+  const check = async () => {
+    const p = normalizeTyped($w('#kPath').value);
+    if (!p) return toast('Type or drop the file to check.', true);
+    $w('#kGo').disabled = true; $w('#kOut').innerHTML = '<span class="thint">Asking Windows…</span>';
+    try { list = await invoke('tool_who_locks', {path:p}); draw(); }
+    catch (e){ $w('#kOut').innerHTML = ''; err(e); }
+    finally { $w('#kGo').disabled = false; }
+  };
+  $w('#kGo').onclick = check;
+  $w('#kPath').addEventListener('keydown', ev => { if (ev.key === 'Enter') check(); });
+  w.addEventListener('click', async ev => {
+    const sh = ev.target.closest('[data-kshow]');
+    if (sh){ const l = list[+sh.dataset.kshow]; closeModal(); return go(parentOf(l.path), {select:l.path}); }
+    const en = ev.target.closest('[data-kend]'); if (!en) return;
+    const l = list[+en.dataset.kend];
+    // First click arms the button; a second click within 4 seconds ends the program.
+    if (!en.classList.contains('armed')){
+      en.classList.add('armed'); en.innerHTML = `${ic('x')}Click again to end ${esc(l.name || 'it')}`;
+      setTimeout(() => { if (en.isConnected && en.classList.contains('armed')){ en.classList.remove('armed'); en.innerHTML = `${ic('x')}End program`; } }, 4000);
+      return toast(`Unsaved work in ${l.name || 'that program'} will be lost.`);
+    }
+    try { await invoke('tool_end_process', {pid:l.pid, started:l.started}); toast(`Ended ${l.name || 'the program'}`); await new Promise(r => setTimeout(r, 400)); check(); }
+    catch (e){ err(e); }
+  });
+  if ($w('#kPath').value) check(); else $w('#kPath').focus();
 }
 
 /* ---------- Command palette ---------- */

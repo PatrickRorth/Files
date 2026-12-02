@@ -1,0 +1,149 @@
+# Features plan (round 2)
+
+Thirteen features for Files, built one at a time in the order below. Each feature is committed and pushed to
+`main` when it works, and **Progress** is updated at the same time. If a session stops (for example at a usage
+limit), the next session starts at the first unchecked box.
+
+## How to continue (any PC)
+
+1. `git switch main` and `git pull`
+2. Open this file and find the first unchecked box under **Progress**
+3. Build and run: `cargo build --release`, then `target\release\files.exe`
+4. Before stopping: tick what you finished, write one line under **Where we stopped**, commit and push
+
+On the work PC, build from `C:\Projekter\Files` (the `F:` USB disk drops out during heavy builds).
+For testing while the screen is locked: start Files with
+`$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9333"` and drive it over CDP
+(see the scratchpad `cdp.mjs` pattern in docs/TOOLS-PLAN.md's log).
+
+## Order and why
+
+| # | Feature | Why this position | Estimate |
+|---|---|---|---|
+| 1 | Files replaces File Explorer | Asked for explicitly; needs "open this path" + one running Files, which later features reuse | 4–5 h |
+| 2 | Copy queue and conflicts | Every copy, move, extract and Robocopy run goes through it afterwards | 5 h |
+| 3 | Undo (Ctrl+Z) | Builds on the queue's record of what was copied, moved or renamed | 3 h |
+| 4 | Quick look (Space) | Self-contained, used all day | 3 h |
+| 5 | ZIP as a folder | Uses the queue for extracting and compressing | 4 h |
+| 6 | Saved Robocopy jobs and schedules | Builds on the Robocopy window | 3–4 h |
+| 7 | Network: servers and shares | Uses saved identities | 3 h |
+| 8 | Search inside files | Reuses the search UI | 3 h |
+| 9 | Delete the undeletable | Uses the lock finder and long-path handling | 2 h |
+| 10 | Terminal as administrator / as an identity | Small, uses the broker | 1–2 h |
+| 11 | Attributes and dates for many files | Small, pure Rust | 2 h |
+| 12 | Workspaces | Saved sets of tabs and split views | 2 h |
+| 13 | Git status | Badges in folders that are Git repositories | 3 h |
+
+Total: roughly 40–45 hours.
+
+## Design per feature
+
+### 1. Files replaces File Explorer
+- **Opening a path:** `files.exe "C:\some folder"` opens that folder; `files.exe /select,"C:\x\file.txt"` opens
+  the folder with the file selected (same as `explorer.exe /select,`).
+- **One Files:** a second start hands its path to the running Files (new tab in the last active window) and
+  exits. Use `tauri-plugin-single-instance`.
+- **Settings → Default file manager:** a switch "Open folders in Files instead of File Explorer". On: writes
+  per-user registry keys (HKCU, no admin):
+  - `HKCU\Software\Classes\Folder\shell\open\command` and `Directory\shell\open\command` →
+    `"<path>\files.exe" "%1"` (remove `DelegateExecute` there)
+  - `HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command` → Files,
+    so Win+E opens Files
+  - Before writing, Files saves what was there to its app data, so Off restores it exactly
+- **Never strand the person:** Files hands anything it can't show back to `explorer.exe` with the original
+  arguments: Control Panel, `shell:` and `::{CLSID}` paths, libraries, search-ms, phones. Settings shows a
+  "Restore File Explorer" button, and `docs/restore-explorer.reg` undoes it by double-click.
+- **Done when:** with the switch on, double-clicking a folder on the desktop, Win+E, "Open folder" from a
+  browser download, and `explorer C:\Windows` all open Files; Control Panel still opens; switch off restores
+  File Explorer.
+
+### 2. Copy queue and conflicts
+- All copy/move (normal and Robocopy) run as queue jobs in Rust; a panel above the status bar shows each job
+  with progress, speed, time left, Pause / Resume / Stop. Several jobs run one after another per drive.
+- **Name conflicts** ask: Replace, Skip, Keep both (adds a number), with "do this for all"; shows both
+  files' size and date. Replaced files go to the Recycle Bin.
+- Errors don't stop the job: the job ends with "3 items couldn't be copied" and a list.
+- **Done when:** copying 10 000 small files and one 5 GB file shows sensible speed and time left, pause works,
+  conflicts ask once per choice, and the Robocopy window reports into the same panel.
+
+### 3. Undo (Ctrl+Z)
+- Keeps the last 50 actions in this session: rename (also "Rename many"), move, copy (undo = to Recycle Bin),
+  new folder/file, move to Recycle Bin (undo = restore). Ctrl+Y redoes. Permanent deletes can't be undone and
+  say so.
+- **Done when:** each action type can be undone and redone, and undo refuses safely if the file changed since.
+
+### 4. Quick look (Space)
+- Space opens a large preview over the window: images (zoom), PDF, text/code, video/audio, folders (contents
+  and size). Arrows move to the next item, Space or Esc closes. Uses the existing preview code.
+- **Done when:** browsing a folder of mixed files with Space and arrows feels instant.
+
+### 5. ZIP as a folder
+- .zip opens like a folder (read-only browsing, preview, drag out = extract). Right-click: "Extract here",
+  "Extract to <name>\", "Compress to .zip". 7z/rar/tar through 7-Zip if `7z.exe` is installed (found in
+  Program Files or PATH), otherwise those show a hint. Rust crate `zip`.
+- **Done when:** a zip with folders, æøå names and a big file can be browsed, extracted and created, with progress
+  in the queue.
+
+### 6. Saved Robocopy jobs and schedules
+- "Save as job" in the Robocopy window (name + all options). Tools → Robocopy jobs lists them: Run, Edit,
+  Duplicate, Delete, last run result.
+- "Run on a schedule": daily/weekly/at logon via Windows Task Scheduler (`schtasks`), running
+  `files.exe --robocopy-job <id>` hidden, writing a log. The list shows the next run and the last result.
+- **Done when:** a saved job runs from the list and on a schedule while Files is closed, and its log appears.
+
+### 7. Network: servers and shares
+- Typing `\\server` shows its shares as folders (NetShareEnum), also through a saved identity.
+- Sidebar "Network" lists servers you've used; right-click: map as a drive letter (with identity, optional
+  "reconnect at sign-in"), disconnect.
+- **Done when:** browsing `\\server`, opening a share as an identity, and mapping/unmapping a drive work.
+
+### 8. Search inside files
+- The search box gets a "Search in file contents" switch, plus filters: type (text, documents, logs, scripts),
+  size, modified date. Rust walks the folder and reads text files (skips binaries and files over a size limit),
+  streaming results with the matching line.
+- **Done when:** finding a word in 20 000 log/script files returns results while it searches and can be stopped.
+
+### 9. Delete the undeletable
+- For items that won't delete: long paths (over 260 characters, using `\\?\` paths), read-only/system
+  attributes, names ending in a dot or space, and locked files (offers "Who is using this file?").
+- **Done when:** a test folder with each of those cases can be removed from Files.
+
+### 10. Terminal as administrator / as an identity
+- Right-click a folder: "Open Terminal as administrator" (UAC prompt), and in an identity tab "Open PowerShell
+  as <identity>" through the broker.
+- **Done when:** both open in the right folder as the right account.
+
+### 11. Attributes and dates for many files
+- Tools → "Attributes and dates": read-only, hidden, archive, plus created/modified dates (set to a value, or
+  to each file's EXIF date for photos), with a preview like Rename many.
+- **Done when:** changes apply to 1 000 files and can be undone (feature 3).
+
+### 12. Workspaces
+- Save the open tabs, split views and identities as a named workspace; open or switch from the palette and the
+  tab bar menu.
+- **Done when:** saving, opening and deleting workspaces works across restarts.
+
+### 13. Git status
+- In a Git repository: small badges on changed/new/ignored files and folders, and the branch name in the
+  location header. Uses `git status --porcelain` (if Git is installed), refreshed when files change.
+- **Done when:** the badges match `git status` in a test repository and update after an edit.
+
+## Progress
+
+- [ ] 1. Files replaces File Explorer
+- [ ] 2. Copy queue and conflicts
+- [ ] 3. Undo (Ctrl+Z)
+- [ ] 4. Quick look (Space)
+- [ ] 5. ZIP as a folder
+- [ ] 6. Saved Robocopy jobs and schedules
+- [ ] 7. Network: servers and shares
+- [ ] 8. Search inside files
+- [ ] 9. Delete the undeletable
+- [ ] 10. Terminal as administrator / as an identity
+- [ ] 11. Attributes and dates for many files
+- [ ] 12. Workspaces
+- [ ] 13. Git status
+
+## Where we stopped
+
+- 2026-12-02: plan written. Next: feature 1 (Files replaces File Explorer).

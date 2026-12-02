@@ -189,4 +189,4 @@ Total: roughly 25–30 hours.
   Folders go to `dest\<name>`, files are grouped per folder; output is read in the OEM code page and parsed
   without relying on Windows' language. Mirror needs a second click and can't be combined with move. Tested in
   the real app (prompt, test run, real copy with æøå and an exclusion, mirror guard, normal copy, Esc) and with
-  `cargo test`. Not yet clicked: the Browse buttons (Windows' folder picker, `pick_folder`).
+  `cargo test`. The Browse buttons (Windows' folder picker) were confirmed working by the user.

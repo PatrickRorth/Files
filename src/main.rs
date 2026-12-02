@@ -921,6 +921,12 @@ async fn tool_end_process(pid: u32, started: u64) -> Res<()> {
     blocking(move || tools::locks::end_process(pid, started)).await
 }
 
+/// Tool 5: renames many items at once, all or nothing.
+#[tauri::command]
+async fn tool_rename_many(pairs: Vec<tools::rename::Pair>) -> Res<Vec<String>> {
+    blocking(move || tools::rename::rename_many(&pairs)).await
+}
+
 /* ---------- Recycle Bin ---------- */
 
 
@@ -1388,7 +1394,8 @@ fn main() {
             tool_sizemap_close,
             tool_image_convert,
             tool_who_locks,
-            tool_end_process
+            tool_end_process,
+            tool_rename_many
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");

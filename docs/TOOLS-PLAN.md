@@ -127,7 +127,7 @@ Total: roughly 25–30 hours.
 - [x] 2. Folder size map
 - [x] 3. Image converter
 - [x] 4. Who is locking this file?
-- [ ] 5. Bulk rename
+- [x] 5. Bulk rename
 - [ ] 6. Duplicate finder
 - [ ] 7. Folder compare
 - [ ] 8. Permissions
@@ -154,3 +154,8 @@ Total: roughly 25–30 hours.
   files in a folder) with name, kind, PID and exe path. "End program" needs two clicks and only ends the process
   if its start time still matches; Windows-critical processes and Files itself can't be ended. Unit test locks a
   file from the test process and finds it. Next: tool 5 (Bulk rename).
+- 2026-12-02: tool 5 done (`src/tools/rename.rs`, "Rename many" in the UI). Find/replace (plain or regex, case
+  option), text before/after, letter case, numbering (before/after/instead, start, digits), modified date, keep or
+  change extensions. Live preview flags empty, invalid, reserved, duplicate and already-used names and blocks the
+  button. Rust renames through temporary names (swaps and case-only changes work) and rolls back on any failure.
+  Next: tool 6 (Duplicate finder).

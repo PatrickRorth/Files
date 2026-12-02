@@ -488,6 +488,21 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 .lkrow .meta{grid-column:1;color:var(--fg3);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lkrow .btns{grid-column:2;grid-row:1 / span 2;display:flex;gap:6px}
 .btn.danger.armed{background:var(--danger);color:var(--label-fg);border-color:var(--danger)}
+.rgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 14px}
+.rbox{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:7px;background:var(--side);font-size:12.5px}
+.rbox > b{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--fg3)}
+.rbox label{display:flex;align-items:center;gap:7px;color:var(--fg2)}
+.rbox input[type=text],.rbox input[type=number],.rbox select{height:28px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);color:var(--fg);padding:0 8px;font:inherit;min-width:0;flex:1;outline:none}
+.rbox input:focus,.rbox select:focus{border-color:var(--accent)}
+.rbox input[type=number]{width:64px;flex:none}
+.rprev{border:1px solid var(--line);border-radius:10px;max-height:260px;overflow:auto}
+.rprev div{display:grid;grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr) auto;gap:8px;align-items:center;padding:5px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
+.rprev div:last-child{border-bottom:0}
+.rprev span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rprev .old{color:var(--fg3)}
+.rprev .new.chg{color:var(--fg);font-weight:600}
+.rprev .ic{width:12px;height:12px;color:var(--fg3)}
+.rprev .why{color:var(--danger);font-size:11.5px}
 /* Split view: two folder panes side by side or stacked */
 .panes{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .pslot{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;position:relative}
@@ -2137,6 +2152,7 @@ const TOOLS = [
   {id:'sizemap', label:'Folder size map', icon:'size', open:ctx => openSizemap(ctx)},
   {id:'image', label:'Convert images', icon:'image', open:ctx => openImageConv(ctx)},
   {id:'locks', label:'Who is using this file?', icon:'lock', open:ctx => openLocks(ctx)},
+  {id:'rename', label:'Rename many', icon:'pencil', open:ctx => openRenamer(ctx)},
 ];
 let toolCleanup = null, toolDrop = null, jobSeq = Math.floor(Date.now() % 1e9);
 const toolJobs = new Map();
@@ -2158,6 +2174,7 @@ function toolItemsFor(es){
   const files = es.filter(e => !e.dir);
   if (files.length === 1 && es.length === 1) out.push({label:'Check hash', icon:'shield', run:() => openTool('hash', {path:files[0].path})});
   if (es.length === 1) out.push({label:'Who is using this?', icon:'lock', run:() => openTool('locks', {path:es[0].path})});
+  if (es.length > 1) out.push({label:`Rename ${es.length} items`, icon:'pencil', run:() => openTool('rename', {items:es})});
   const imgs = files.filter(e => IMG_IN.has(ext(e.name)));
   if (imgs.length) out.push({label:imgs.length === 1 ? 'Convert image' : `Convert ${imgs.length} images`, icon:'image', run:() => openTool('image', {paths:imgs.map(e => e.path)})});
   if (files.length === 2 && es.length === 2) out.push({label:'Compare these two files', icon:'shield', run:() => openTool('hash', {path:files[0].path, path2:files[1].path})});
@@ -2454,6 +2471,94 @@ function openLocks(ctx = {}){
     catch (e){ err(e); }
   });
   if ($w('#kPath').value) check(); else $w('#kPath').focus();
+}
+
+/* Tool 5: Rename many */
+const BAD_NAME = /[<>:"/\\|?*\x00-\x1f]/;
+const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+function openRenamer(ctx = {}){
+  const items = (ctx.items || selected()).filter(e => !e.trashId && !e.drive && !e.place);
+  if (items.length < 1) return toast('Select the files and folders to rename first.', true);
+  const folderNames = new Set(ITEMS.map(e => e.name.toLowerCase()));
+  const w = toolWindow(`Rename ${plural(items.length, 'item')}`, 'pencil', `
+    <div class="rgrid">
+      <div class="rbox"><b>Find and replace</b>
+        <label>Find<input type="text" id="rFind" spellcheck="false"></label>
+        <label>Replace with<input type="text" id="rRepl" spellcheck="false"></label>
+        <label><input type="checkbox" id="rCase">Match upper and lower case</label>
+        <label><input type="checkbox" id="rRx">Use a regular expression</label></div>
+      <div class="rbox"><b>Add text</b>
+        <label>Before<input type="text" id="rPre" spellcheck="false"></label>
+        <label>After<input type="text" id="rSuf" spellcheck="false"></label>
+        <label>Letters<select id="rCaseTo"><option value="">Keep as they are</option><option value="lower">lower case</option><option value="upper">UPPER CASE</option><option value="title">Title Case</option></select></label></div>
+      <div class="rbox"><b>Numbers and dates</b>
+        <label>Number<select id="rNum"><option value="">None</option><option value="pre">Before the name</option><option value="suf">After the name</option><option value="only">Replace the name</option></select></label>
+        <label>Start<input type="number" id="rStart" value="1"> Digits<input type="number" id="rDig" value="2" min="1" max="8"></label>
+        <label>Date<select id="rDate"><option value="">None</option><option value="pre">Before the name (modified date)</option><option value="suf">After the name (modified date)</option></select></label>
+        <label><input type="checkbox" id="rExt">Also change the file extension</label></div>
+    </div>
+    <div class="trow"><b style="font-size:12.5px">Preview</b><span class="thint" id="rSum"></span></div>
+    <div class="rprev" id="rPrev"></div>
+    <div class="trow"><button class="btn primary" id="rGo">Rename</button><span class="thint">Everything is checked first. If one rename fails, nothing is changed.</span></div>`);
+  const $w = q => w.querySelector(q);
+  const v = id => $w('#' + id);
+  const pad = (n, d) => String(n).padStart(Math.max(1, Math.min(8, d || 1)), '0');
+  const ymd = t => { const d = new Date(t || Date.now()); return `${d.getFullYear()}-${pad(d.getMonth() + 1, 2)}-${pad(d.getDate(), 2)}`; };
+  const title = t => t.toLowerCase().replace(/(^|[\s_\-.(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+  function compute(){
+    const find = v('rFind').value, repl = v('rRepl').value, cs = v('rCase').checked, rx = v('rRx').checked;
+    let re = null, rxErr = '';
+    if (find){
+      try { re = rx ? new RegExp(find, cs ? 'g' : 'gi') : new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), cs ? 'g' : 'gi'); }
+      catch (e){ rxErr = 'The regular expression has a mistake: ' + e.message; }
+    }
+    const start = parseInt(v('rStart').value, 10) || 0, dig = parseInt(v('rDig').value, 10) || 1;
+    const rows = items.map((e, i) => {
+      const keepExt = !e.dir && !v('rExt').checked && e.name.lastIndexOf('.') > 0;
+      let stem = keepExt ? e.name.slice(0, e.name.lastIndexOf('.')) : e.name;
+      const extn = keepExt ? e.name.slice(e.name.lastIndexOf('.')) : '';
+      if (re) stem = stem.replace(re, repl);
+      const c = v('rCaseTo').value;
+      if (c === 'lower') stem = stem.toLowerCase(); else if (c === 'upper') stem = stem.toUpperCase(); else if (c === 'title') stem = title(stem);
+      const num = pad(start + i, dig), nm = v('rNum').value;
+      if (nm === 'only') stem = num; else if (nm === 'pre') stem = num + ' ' + stem; else if (nm === 'suf') stem = stem + ' ' + num;
+      const dt = v('rDate').value;
+      if (dt === 'pre') stem = ymd(e.modified) + ' ' + stem; else if (dt === 'suf') stem = stem + ' ' + ymd(e.modified);
+      stem = v('rPre').value + stem + v('rSuf').value;
+      return {e, name:(stem + extn).trim()};
+    });
+    const seen = new Map();
+    rows.forEach(r => { const k = r.name.toLowerCase(); seen.set(k, (seen.get(k) || 0) + 1); });
+    const batch = new Set(items.map(e => e.name.toLowerCase()));
+    rows.forEach(r => {
+      const n = r.name;
+      r.why = !n ? 'Empty name' : BAD_NAME.test(n) ? 'Has a character that isn’t allowed' : /\.$/.test(n) ? 'Ends with a period' : RESERVED.test(n) ? 'Reserved by Windows'
+        : seen.get(n.toLowerCase()) > 1 ? 'Same name as another item' : (n.toLowerCase() !== r.e.name.toLowerCase() && folderNames.has(n.toLowerCase()) && !batch.has(n.toLowerCase())) ? 'Name already used in this folder' : '';
+    });
+    return {rows, rxErr};
+  }
+  function draw(){
+    const {rows, rxErr} = compute();
+    const bad = rows.filter(r => r.why).length, changed = rows.filter(r => r.name !== r.e.name).length;
+    $w('#rPrev').innerHTML = rows.map(r => `<div><span class="old" title="${esc(r.e.name)}">${esc(r.e.name)}</span>${ic('fwd')}<span class="new${r.name !== r.e.name ? ' chg' : ''}" title="${esc(r.name)}">${esc(r.name)}</span><span class="why">${esc(r.why)}</span></div>`).join('');
+    $w('#rSum').textContent = rxErr || (bad ? `${plural(bad, 'name')} need fixing before you can rename.` : `${plural(changed, 'item')} will change.`);
+    $w('#rGo').disabled = !!(bad || rxErr || !changed);
+    $w('#rGo').textContent = changed ? `Rename ${plural(changed, 'item')}` : 'Rename';
+    return rows;
+  }
+  w.addEventListener('input', draw); w.addEventListener('change', draw);
+  $w('#rGo').onclick = async () => {
+    const rows = draw().filter(r => r.name !== r.e.name && !r.why);
+    if (!rows.length) return;
+    $w('#rGo').disabled = true;
+    try {
+      const out = await invoke('tool_rename_many', {pairs:rows.map(r => ({path:r.e.path, newName:r.name}))});
+      rows.forEach((r, i) => remap(r.e.path, out[i]));
+      closeModal(); toast(`Renamed ${plural(rows.length, 'item')}`);
+      S.cache.clear(); await refresh({keep:true}); selectKeys(out);
+    } catch (e){ err(e); $w('#rGo').disabled = false; }
+  };
+  draw(); v('rFind').focus();
 }
 
 /* ---------- Command palette ---------- */

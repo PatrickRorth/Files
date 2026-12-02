@@ -980,6 +980,33 @@ async fn tool_acl(path: String) -> Res<tools::acl::Acl> {
     blocking(move || tools::acl::read(&path)).await
 }
 
+/// Copy or move with Robocopy: the command lines for these options (shown live in the window).
+#[tauri::command]
+async fn tool_robocopy_plan(options: tools::robocopy::Options) -> Res<Vec<tools::robocopy::Step>> {
+    blocking(move || tools::robocopy::plan(&options)).await
+}
+
+/// Runs Robocopy for these options, with progress events and Stop.
+#[tauri::command]
+async fn tool_robocopy(app: tauri::AppHandle, jobs: tauri::State<'_, tools::jobs::Jobs>, options: tools::robocopy::Options, job: u64) -> Res<tools::robocopy::Summary> {
+    let jobs = jobs.inner().clone();
+    let flag = jobs.start(job);
+    let r = blocking(move || {
+        let mut rep = tools::jobs::Reporter::new(Some(app), job);
+        tools::robocopy::run(&options, &flag, &mut rep)
+    })
+    .await;
+    jobs.finish(job);
+    r
+}
+
+/// Windows' folder picker, on top of this window.
+#[tauri::command]
+async fn pick_folder(window: tauri::WebviewWindow, start: Option<String>, title: Option<String>) -> Res<Option<String>> {
+    let owner = hwnd_of(&window)?;
+    blocking(move || shell::pick_folder(owner, start.as_deref(), title.as_deref().unwrap_or("Choose a folder"))).await
+}
+
 /* ---------- Recycle Bin ---------- */
 
 
@@ -1452,7 +1479,10 @@ fn main() {
             tool_dupes_scan,
             tool_compare,
             tool_compare_copy,
-            tool_acl
+            tool_acl,
+            tool_robocopy_plan,
+            tool_robocopy,
+            pick_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");

@@ -41,6 +41,9 @@ The wrench button in the toolbar, the command palette (Ctrl+K) and right-click �
 - **Find duplicates** — identical files under a folder, and remove the extra copies to the Recycle Bin
 - **Compare folders** — what differs between two folders (or the two split-view panes) and copy the differences
 - **Permissions** — owner and access rules of a file or folder in plain words
+- **Copy with Robocopy** — copy or move with Windows' Robocopy: mirror, skip newer files, retries, threads,
+  exclusions, a test run and a log, with the exact command shown. When you copy, paste or drag, Files asks
+  "normal or Robocopy?" (Settings → Copy and move can make it always one way)
 
 How they are built, and the progress log, is in [docs/TOOLS-PLAN.md](docs/TOOLS-PLAN.md).
 

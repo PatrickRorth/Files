@@ -716,3 +716,29 @@ pub fn thumb_test(path: &str, size: i32, icon: bool) -> String {
         }
     }
 }
+
+/// Windows' own "choose a folder" dialog. Returns None when the person cancels.
+pub fn pick_folder(owner: isize, start: Option<&str>, title: &str) -> Res<Option<String>> {
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, IShellItem, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(|e| e.to_string())?;
+        let opts = d.GetOptions().map_err(|e| e.to_string())?;
+        d.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).map_err(|e| e.to_string())?;
+        let _ = d.SetTitle(&HSTRING::from(title));
+        if let Some(s) = start.filter(|s| !s.trim().is_empty()) {
+            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(s), None::<&IBindCtx>) {
+                let _ = d.SetFolder(&item);
+            }
+        }
+        if d.Show(Some(HWND(owner as *mut c_void))).is_err() {
+            return Ok(None);
+        }
+        let item = d.GetResult().map_err(|e| e.to_string())?;
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).map_err(|e| e.to_string())?;
+        let s = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        Ok(Some(s))
+    }
+}

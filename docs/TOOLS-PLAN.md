@@ -181,3 +181,12 @@ Total: roughly 25–30 hours.
   ("BEGR?NSEDE": PowerShell output is now UTF-8) and a raw multi-line PowerShell error for a missing path (now one
   plain sentence). Still open: HEIC input, tools inside saved-identity tabs, lossy WebP (the image crate only writes
   lossless WebP, so WebP files can come out larger than the JPGs they came from).
+- 2026-12-02: Robocopy copy/move (`src/tools/robocopy.rs`, `openRobocopy` and `askCopyMethod` in the UI). Copy,
+  paste and drag ask "normal or Robocopy?" (Enter / R / Esc; "remember my choice"; Settings → Copy and move:
+  Ask / Normal / Robocopy). Tabs with a saved identity always copy the normal way. The Robocopy window has
+  Simple (copy/move, subfolders, mirror, don't overwrite newer) and Advanced (threads, retries, wait,
+  permissions, folder dates, skip files/folders, restartable, test only, log file) and shows the exact command.
+  Folders go to `dest\<name>`, files are grouped per folder; output is read in the OEM code page and parsed
+  without relying on Windows' language. Mirror needs a second click and can't be combined with move. Tested in
+  the real app (prompt, test run, real copy with æøå and an exclusion, mirror guard, normal copy, Esc) and with
+  `cargo test`. Not yet clicked: the Browse buttons (Windows' folder picker, `pick_folder`).

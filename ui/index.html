@@ -390,6 +390,15 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 .modal h2{margin:0;font-family:var(--f-display);font-weight:650;font-size:18px;overflow-wrap:anywhere}
 .modal p{margin:0;color:var(--fg2)}
 .modal .row{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
+.cmopt{display:flex;align-items:center;gap:12px;text-align:left;padding:12px 14px;border:1px solid var(--line2);border-radius:10px;background:var(--side);width:100%}
+.cmopt:hover,.cmopt:focus-visible{border-color:var(--accent);background:var(--accent-soft);outline:none}
+.cmopt > .ic{width:20px;height:20px;color:var(--accent);flex:none}
+.cmopt > span{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
+.cmopt > span > span{color:var(--fg2);font-size:12.5px}
+.cmrem{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--fg2);margin-top:2px}
+.rbcmd{margin:0;font-family:var(--f-mono);font-size:11.5px;background:var(--side);border:1px solid var(--line);border-radius:8px;padding:8px 10px;white-space:pre-wrap;word-break:break-all;max-height:110px;overflow:auto;color:var(--fg)}
+.rberr{max-height:180px;font-family:var(--f-mono);font-size:11.5px;margin-top:4px}
+.rberr div{padding:4px 8px;color:var(--danger)}
 .palette{background:var(--raise);border-radius:14px;box-shadow:var(--pop);width:min(600px, 100%);overflow:hidden;display:flex;flex-direction:column;max-height:70vh}
 .pal-in{display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line);color:var(--fg3)}
 .pal-in input{flex:1;height:50px;border:0;background:none;outline:none;font-size:15px;color:var(--fg)}
@@ -837,7 +846,7 @@ function removeIdentity(x){
     }});
 }
 let ITEMS = [], BY = new Map();
-const SET_DEFAULT = {theme:'system', density:'comfortable', singleClick:false, start:'last', showExt:true, thumbs:true, foldersFirst:true, confirmTrash:false, newTab:'current', trustCloud:true, showLibrary:true, showTags:true, collapsed:[]};
+const SET_DEFAULT = {theme:'system', density:'comfortable', singleClick:false, start:'last', showExt:true, thumbs:true, foldersFirst:true, confirmTrash:false, newTab:'current', trustCloud:true, showLibrary:true, showTags:true, copyMethod:'ask', collapsed:[]};
 let SET = {...SET_DEFAULT};
 function applySettings(){
   if (SET.theme === 'system') document.documentElement.removeAttribute('data-theme');
@@ -1724,7 +1733,7 @@ async function paste(){
   if (!dest) return;
   const clip = await readClip();
   if (!clip) return toast('There are no files on the clipboard to paste.');
-  await transfer(clip.paths, dest, clip.mode === 'copy');
+  if (!await transfer(clip.paths, dest, clip.mode === 'copy')) return;
   if (clip.mode === 'cut'){ S.clip = null; invoke('clipboard_set', {paths:[], cut:false}).catch(() => {}); }
   render();
 }
@@ -1737,7 +1746,13 @@ async function transfer(paths, dest, copy, toId){
   const identity = from || to;
   paths = paths.filter(p => !samePath(p, dest) && !isInside(dest, p));
   if (!copy) paths = paths.filter(p => !samePath(parentOf(p) || '', dest));
-  if (!paths.length) return;
+  if (!paths.length) return false;
+  // Robocopy runs as your own account, so tabs with a saved identity always copy the normal way.
+  if (!identity){
+    const how = await askCopyMethod(copy, paths.length, dest);
+    if (!how) return false;
+    if (how === 'robocopy'){ openRobocopy({sources:paths, dest, mov:!copy}); return true; }
+  }
   try {
     const out = await busy(`${copy ? 'Copying' : 'Moving'} ${plural(paths.length, 'item')} to ${displayName(dest)}…`, () => invoke(copy ? 'copy_items' : 'move_items', {paths, dest, identity}));
     touchOther(dest, copy ? [] : paths);
@@ -1748,7 +1763,8 @@ async function transfer(paths, dest, copy, toId){
       await refresh({keep:true});
       if (samePath(T().loc, dest)) selectKeys(out);
     }
-  } catch (e){ err(e); S.cache.clear(); refresh({keep:true}); }
+    return true;
+  } catch (e){ err(e); S.cache.clear(); refresh({keep:true}); return false; }
 }
 async function duplicate(){
   const es = selected().filter(e => !e.trashId && !e.drive && !e.place);
@@ -2110,6 +2126,9 @@ function settingsSections(){
     {id:'deleting', label:'Deleting', icon:'trash', desc:'What happens when you delete.', rows:[
       r('Ask before moving to the Recycle Bin', 'Permanent deletes always ask.', sw(SET.confirmTrash, 'data-toggle="confirmTrash"'), 'confirm delete recycle bin'),
     ]},
+    {id:'copying', label:'Copy and move', icon:'copy', desc:'How Files copies and moves files and folders.', rows:[
+      r('Copy and move with', 'Ask each time, or always use the same way. Robocopy first opens a window with options.', seg('copyMethod', [['ask','Ask each time'],['normal','Normal'],['robocopy','Robocopy']]), 'robocopy copy move paste drag drop'),
+    ]},
     {id:'identities', label:'Identities', icon:'share', desc:'Other Windows or domain accounts for network folders. Pick one per tab with the account button.', count:S.ids.length, rows:[
       ...S.ids.map(x => r(dotHtml(x.color) + esc(x.name), esc(qual(x)), `<div class="idrow-btns"><button class="btn sm" data-idedit="${esc(x.id)}">Edit</button><button class="btn sm" data-iddel="${esc(x.id)}">Remove</button></div>`, 'identity account user network share')),
       r(S.ids.length ? 'Add another identity' : 'Add an identity', 'Open network folders as another Windows or domain account.', `<button class="btn sm primary" data-idadd="1">Add</button>`, 'identity account user password domain network share credentials'),
@@ -2213,6 +2232,7 @@ const TOOLS = [
   {id:'dupes', label:'Find duplicates', icon:'copy', open:ctx => openDupes(ctx)},
   {id:'compare', label:'Compare folders', icon:'columns', open:ctx => openCompare(ctx)},
   {id:'acl', label:'Permissions', icon:'shield', open:ctx => openAcl(ctx)},
+  {id:'robocopy', label:'Copy with Robocopy', icon:'terminal', open:ctx => openRobocopy(ctx)},
 ];
 let toolCleanup = null, toolDrop = null, jobSeq = Math.floor(Date.now() % 1e9);
 const toolJobs = new Map();
@@ -2798,6 +2818,151 @@ function openAcl(ctx = {}){
   $w('#aGo').onclick = show;
   $w('#aPath').addEventListener('keydown', ev => { if (ev.key === 'Enter') show(); });
   if ($w('#aPath').value) show(); else $w('#aPath').focus();
+}
+
+/* ---------- Copy and move: the normal way, or with Robocopy ---------- */
+// Asks how to copy or move, unless Settings says to always use one way. Resolves to 'normal', 'robocopy' or null.
+function askCopyMethod(copy, n, dest){
+  if (SET.copyMethod === 'normal' || SET.copyMethod === 'robocopy') return Promise.resolve(SET.copyMethod);
+  return new Promise(resolve => {
+    hideMenu();
+    const m = $('#modal'), verb = copy ? 'Copy' : 'Move';
+    m.innerHTML = `<div class="modal cmeth" role="dialog" aria-modal="true" aria-labelledby="cmTitle">
+      <h2 id="cmTitle">${verb} ${plural(n, 'item')} to ${esc(displayName(dest))}</h2>
+      <button class="cmopt" data-cm="normal">${ic(copy ? 'copy' : 'fwd')}<span><b>${verb}</b><span>The normal way, like File Explorer.</span></span><kbd>Enter</kbd></button>
+      <button class="cmopt" data-cm="robocopy">${ic('terminal')}<span><b>${verb} with Robocopy…</b><span>Pick options first: mirror, skip newer files, retries, threads, a log.</span></span><kbd>R</kbd></button>
+      <label class="cmrem"><input type="checkbox" id="cmRem">Remember my choice <span class="thint">(change it in Settings → Copy and move)</span></label>
+      <div class="row"><button class="btn" id="cmCancel">Cancel</button></div></div>`;
+    m.hidden = false;
+    let done = false;
+    const key = e => {
+      if (e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); finish(null); }
+      else if (e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); const f = document.activeElement && document.activeElement.closest('[data-cm]'); finish(f ? f.dataset.cm : 'normal'); }
+      else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.altKey){ e.preventDefault(); e.stopPropagation(); finish('robocopy'); }
+    };
+    const finish = v => {
+      if (done) return; done = true;
+      document.removeEventListener('keydown', key, true);
+      if (v && $('#cmRem').checked){ SET.copyMethod = v; persist(); }
+      toolCleanup = null; closeModal(); resolve(v);
+    };
+    document.addEventListener('keydown', key, true);
+    toolCleanup = () => finish(null);
+    m.onclick = e => { if (e.target === m) return finish(null); const b = e.target.closest('[data-cm]'); if (b) finish(b.dataset.cm); };
+    $('#cmCancel').onclick = () => finish(null);
+    m.querySelector('[data-cm="normal"]').focus();
+  });
+}
+
+function openRobocopy(ctx = {}){
+  let sources = (ctx.sources || selected().filter(e => !e.trashId && !e.drive && !e.place).map(e => e.path)).slice();
+  const w = toolWindow('Robocopy', 'terminal', `
+    <div class="tfield"><span>Copy from</span><div class="ilist" id="rbList"></div>
+      <span class="trow"><button type="button" class="btn sm" id="rbSel">Use selected items</button><button type="button" class="btn sm" id="rbAddDir">Add a folder…</button><button type="button" class="btn sm" id="rbClr">Clear</button><span class="thint">or drop files and folders here</span></span></div>
+    <label class="tfield"><span>Copy to</span><span class="trow"><input id="rbDest" spellcheck="false" autocomplete="off" placeholder="The destination folder"><button type="button" class="btn" id="rbBrowse">Browse…</button></span></label>
+    <div class="seg tseg" role="group" aria-label="Options"><button data-rbtab="simple" class="on">Simple</button><button data-rbtab="adv">Advanced</button></div>
+    <div class="igrid" id="rbSimple">
+      <div class="iopts"><b>What to do</b><label><input type="radio" name="rbMode" value="copy" checked>Copy</label><label><input type="radio" name="rbMode" value="move">Move (removes the originals afterwards)</label></div>
+      <div class="iopts"><b>Options</b><label><input type="checkbox" id="rbSub" checked>Include subfolders</label><label><input type="checkbox" id="rbMir">Mirror: also delete files in the destination that aren’t in the source</label><label><input type="checkbox" id="rbXo">Don’t overwrite newer files</label></div>
+    </div>
+    <div id="rbAdv" hidden style="display:flex;flex-direction:column;gap:12px">
+      <div class="igrid">
+        <label class="tfield"><span>Threads</span><select id="rbMt"><option value="0">1 (Robocopy’s default)</option><option value="8">8</option><option value="16">16</option><option value="32">32</option><option value="64">64</option></select></label>
+        <label class="tfield"><span>Retries when a file fails</span><input type="number" id="rbR" min="0" max="99" value="2"></label>
+        <label class="tfield"><span>Seconds between retries</span><input type="number" id="rbW" min="0" max="600" value="5"></label>
+      </div>
+      <div class="igrid">
+        <div class="iopts"><label><input type="checkbox" id="rbSec">Copy permissions (NTFS security)</label><label><input type="checkbox" id="rbDt" checked>Keep folder dates</label><label><input type="checkbox" id="rbZ">Restartable mode (big files over a shaky network)</label><label><input type="checkbox" id="rbL">Test only: list what would happen, change nothing</label></div>
+        <div class="iopts"><label class="tfield"><span>Skip files matching</span><input id="rbXf" placeholder="*.tmp; *.bak" spellcheck="false"></label><label class="tfield"><span>Skip folders named</span><input id="rbXd" placeholder="node_modules; .git" spellcheck="false"></label></div>
+      </div>
+      <label class="tfield"><span>Log file (optional)</span><span class="trow"><input id="rbLog" placeholder="For example C:\\Logs\\robocopy.txt" spellcheck="false"><button type="button" class="btn" id="rbLogPick">Choose folder…</button></span></label>
+    </div>
+    <div class="tfield"><span>Command</span><pre class="rbcmd" id="rbCmd"></pre><span class="trow"><button type="button" class="btn sm" id="rbCopyCmd">Copy command</button><span class="thint" id="rbPlanErr"></span></span></div>
+    <div class="trow"><button class="btn primary" id="rbGo">Start</button><button class="btn" id="rbStop" hidden>Stop</button><span class="tprog" id="rbProg" hidden><i></i></span><span class="thint" id="rbState"></span></div>
+    <div id="rbOut"></div>`, cancelJob);
+  w.classList.add('wide');
+  const $w = q => w.querySelector(q);
+  $w('#rbDest').value = ctx.dest || '';
+  if (ctx.mov) w.querySelector('[name=rbMode][value=move]').checked = true;
+  let planT = 0, armed = false, running = false, lastCmd = '';
+  const drawList = () => {
+    $w('#rbList').innerHTML = sources.length ? sources.map((p, i) => `<div><span title="${esc(p)}">${esc(baseName(p) || p)}</span><span><button class="iconbtn" data-rbdel="${i}" title="Remove" style="width:22px;height:22px">${ic('x')}</button></span></div>`).join('')
+      : `<div><span class="thint">Nothing yet. Select files or folders, add a folder, or drop them here.</span></div>`;
+  };
+  const opts = () => ({
+    sources, dest: normalizeTyped($w('#rbDest').value), mov: w.querySelector('[name=rbMode][value=move]').checked,
+    subdirs: $w('#rbSub').checked, mirror: $w('#rbMir').checked, skipOlder: $w('#rbXo').checked,
+    threads: +$w('#rbMt').value, retries: Math.max(0, +$w('#rbR').value || 0), wait: Math.max(0, +$w('#rbW').value || 0),
+    keepSecurity: $w('#rbSec').checked, dirTimes: $w('#rbDt').checked, excludeFiles: $w('#rbXf').value, excludeDirs: $w('#rbXd').value,
+    restartable: $w('#rbZ').checked, testOnly: $w('#rbL').checked, log: $w('#rbLog').value.trim()
+  });
+  const sync = () => {
+    // Mirror means "make the destination identical", so it needs subfolders and can't move.
+    const mir = $w('#rbMir').checked;
+    if (mir){ $w('#rbSub').checked = true; w.querySelector('[name=rbMode][value=copy]').checked = true; }
+    $w('#rbSub').disabled = mir; w.querySelector('[name=rbMode][value=move]').disabled = mir;
+    const o = opts();
+    armed = false;
+    $w('#rbGo').textContent = o.testOnly ? 'Run test' : `Start ${o.mov ? 'moving' : 'copying'}`;
+    $w('#rbGo').classList.toggle('danger', false);
+    clearTimeout(planT);
+    planT = setTimeout(async () => {
+      if (!o.sources.length || !o.dest){ $w('#rbCmd').textContent = 'robocopy <from> <to> …'; $w('#rbPlanErr').textContent = !o.sources.length ? 'Choose what to copy.' : 'Choose where to copy to.'; lastCmd = ''; $w('#rbGo').disabled = true; return; }
+      try {
+        const steps = await invoke('tool_robocopy_plan', {options:o});
+        lastCmd = steps.map(s => s.command).join('\n');
+        $w('#rbCmd').textContent = lastCmd; $w('#rbPlanErr').textContent = steps.length > 1 ? `${steps.length} Robocopy runs, one after the other.` : '';
+        $w('#rbGo').disabled = running;
+      } catch (e){ $w('#rbCmd').textContent = lastCmd = ''; $w('#rbPlanErr').textContent = String(e); $w('#rbGo').disabled = true; }
+    }, 120);
+  };
+  const add = paths => { paths.forEach(p => { if (!sources.some(s => samePath(s, p))) sources.push(p); }); drawList(); sync(); };
+  toolDrop = add;
+  w.addEventListener('input', sync); w.addEventListener('change', sync);
+  w.addEventListener('click', e => {
+    const d = e.target.closest('[data-rbdel]'); if (d){ sources.splice(+d.dataset.rbdel, 1); drawList(); sync(); return; }
+    const t = e.target.closest('[data-rbtab]');
+    if (t){ w.querySelectorAll('[data-rbtab]').forEach(b => b.classList.toggle('on', b === t)); $w('#rbSimple').hidden = t.dataset.rbtab !== 'simple'; $w('#rbAdv').hidden = t.dataset.rbtab === 'simple'; }
+  });
+  $w('#rbSel').onclick = () => { const s2 = selected().filter(e => !e.trashId && !e.drive && !e.place).map(e => e.path); if (!s2.length) return toast('Select files or folders first.'); add(s2); };
+  $w('#rbClr').onclick = () => { sources = []; drawList(); sync(); };
+  const pick = async (start, title) => { try { return await invoke('pick_folder', {start: start || curFolder() || null, title}); } catch (e){ err(e); return null; } };
+  $w('#rbAddDir').onclick = async () => { const p = await pick('', 'Choose a folder to copy'); if (p) add([p]); };
+  $w('#rbBrowse').onclick = async () => { const p = await pick(normalizeTyped($w('#rbDest').value), 'Choose where to copy to'); if (p){ $w('#rbDest').value = p; sync(); } };
+  $w('#rbLogPick').onclick = async () => {
+    const p = await pick('', 'Choose a folder for the log file'); if (!p) return;
+    const d = new Date(), z = n => String(n).padStart(2, '0');
+    $w('#rbLog').value = join(p, `robocopy-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.txt`); sync();
+  };
+  $w('#rbCopyCmd').onclick = () => lastCmd ? copyText(lastCmd, 'Command copied') : toast('There’s no command yet.', true);
+  $w('#rbStop').onclick = cancelJob;
+  $w('#rbGo').onclick = async () => {
+    const o = opts();
+    if (o.mirror && !o.testOnly && !armed){
+      armed = true; $w('#rbGo').textContent = 'Click again: Mirror deletes extra files in the destination'; $w('#rbGo').classList.add('danger'); return;
+    }
+    running = true; $w('#rbGo').disabled = true; $w('#rbStop').hidden = false; $w('#rbOut').innerHTML = '';
+    try {
+      const s = await runJob('tool_robocopy', {options:o}, $w('#rbProg'), $w('#rbState'), p => p.total ? `${p.label} · ${fmtSize(p.done)} of about ${fmtSize(p.total)}` : p.label);
+      $w('#rbState').textContent = '';
+      const bad = s.exitCode >= 8 || s.errorCount > 0;
+      const head = s.cancelled ? 'Stopped' : s.testOnly ? 'Test finished. Nothing was changed.' : bad ? 'Finished with errors' : !s.files ? 'Nothing needed copying. It was already there.' : 'Done';
+      const did = s.testOnly ? 'would be copied' : o.mov ? 'moved' : 'copied';
+      $w('#rbOut').innerHTML = `<div class="tbox"><div class="tbig">${bad ? `<span class="badge bad">${ic('x')}Errors</span> ` : ''}${esc(head)}</div>
+        <span class="thint">${plural(s.files, 'file')} ${did} · ${fmtSize(s.bytes)}${s.errorCount ? ` · ${plural(s.errorCount, 'error')}` : ''}${s.exitCode & 2 ? ' · the destination has files that aren’t in the source' : ''}${o.log ? ` · log: ${esc(o.log)}` : ''}</span>
+        ${s.errors.length ? `<div class="zlist rberr">${s.errors.map(x => `<div>${esc(x)}</div>`).join('')}${s.errorCount > s.errors.length ? `<div class="thint">…and ${s.errorCount - s.errors.length} more</div>` : ''}</div>` : ''}
+        ${s.testOnly ? '' : `<div class="trow"><button class="btn sm" id="rbOpen">${ic('folder')}Open the destination</button></div>`}</div>`;
+      const ob = $w('#rbOpen'); if (ob) ob.onclick = () => { closeModal(); go(o.dest); };
+      if (!s.testOnly){
+        if (o.mov && !s.cancelled && !bad) sources = [];
+        S.cache.clear(); refresh({keep:true, quiet:true}); const op = otherPane(); if (op){ op.stale = true; loadOther(); }
+        drawList();
+      }
+    } catch (e){ $w('#rbState').textContent = ''; err(e); }
+    finally { running = false; $w('#rbStop').hidden = true; sync(); }
+  };
+  drawList(); sync();
+  ($w('#rbDest').value ? $w('#rbGo') : $w('#rbDest')).focus();
 }
 
 /* ---------- Command palette ---------- */

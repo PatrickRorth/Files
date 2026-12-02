@@ -85,12 +85,34 @@ input,textarea{font:inherit;color:inherit;user-select:text}
 .tbtn:hover{background:var(--hover);color:var(--fg)}
 .winctl{display:flex;flex:none}
 /* Settings */
-.settings{background:var(--raise);border-radius:14px;box-shadow:var(--pop);width:min(600px, 100%);max-height:78vh;display:flex;flex-direction:column;overflow:hidden}
-.set-head{display:flex;align-items:center;justify-content:space-between;padding:16px 16px 12px 22px;border-bottom:1px solid var(--line)}
-.set-head h2{margin:0;font-family:var(--f-display);font-weight:650;font-size:19px}
-.set-body{overflow:auto;padding:6px 22px 20px;display:flex;flex-direction:column}
-.set-sec{display:flex;flex-direction:column;padding-top:14px}
+.settings{background:var(--raise);border-radius:14px;box-shadow:var(--pop);width:min(880px, 100%);height:min(640px, 84vh);display:flex;flex-direction:column;overflow:hidden}
+.set-head{display:flex;align-items:center;gap:14px;padding:14px 14px 14px 22px;border-bottom:1px solid var(--line);flex:none}
+.set-head h2{margin:0;font-family:var(--f-display);font-weight:650;font-size:19px;flex:none}
+.set-search{position:relative;flex:1;max-width:340px;margin-left:auto}
+.set-search .ic{position:absolute;left:10px;top:50%;transform:translateY(-50%);width:15px;height:15px;color:var(--fg3)}
+.set-search input{width:100%;height:32px;border:1px solid var(--line2);border-radius:9px;background:var(--bg);color:var(--fg);padding:0 10px 0 32px;outline:none;font:inherit}
+.set-search input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.set-main{flex:1;min-height:0;display:grid;grid-template-columns:210px minmax(0,1fr)}
+.set-nav{border-right:1px solid var(--line);background:var(--side);padding:10px 8px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.set-nav button{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:8px;color:var(--fg2);text-align:left;width:100%}
+.set-nav button .ic{width:16px;height:16px;flex:none}
+.set-nav button span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.set-nav button i{font-style:normal;font-size:11px;color:var(--fg3);background:var(--line);border-radius:9px;padding:0 6px;line-height:17px}
+.set-nav button:hover{background:var(--hover);color:var(--fg)}
+.set-nav button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.set-nav.dim button:not(.hit){opacity:.45}
+.set-body{overflow:auto;padding:4px 26px 22px;display:flex;flex-direction:column;min-height:0}
+.set-sec{display:flex;flex-direction:column;padding-top:16px}
 .set-sec > .slabel{padding:0 0 6px}
+.set-title{display:flex;flex-direction:column;gap:2px;padding:14px 0 6px}
+.set-title h3{margin:0;font-family:var(--f-display);font-weight:650;font-size:17px;display:flex;align-items:center;gap:8px}
+.set-title h3 .ic{width:18px;height:18px;color:var(--accent)}
+.set-title p{margin:0;color:var(--fg2);font-size:12.5px}
+.set-empty{color:var(--fg2);padding:30px 0;text-align:center}
+.set-keys{display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:8px 18px;padding:8px 0;font-size:13px;align-items:center}
+.set-keys kbd{font-family:var(--f-mono, Consolas, monospace);font-size:11.5px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:1px 6px;background:var(--bg);color:var(--fg);white-space:nowrap;justify-self:start}
+.set-keys span{color:var(--fg2)}
+@media (max-width: 700px){ .set-main{grid-template-columns:minmax(0,1fr)} .set-nav{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:6px} .set-nav button{width:auto;flex:none} .set-nav button i{display:none} }
 .set-row{display:flex;align-items:center;gap:16px;padding:10px 0;border-bottom:1px solid var(--line)}
 .set-row:last-child{border-bottom:0}
 .set-row .txt{flex:1;min-width:0}
@@ -550,6 +572,7 @@ const ICONS = {
   tab:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h7V5"/>', refresh:'<path d="M20 11a8 8 0 0 0-14.6-4.5L3 9M3 4v5h5M4 13a8 8 0 0 0 14.6 4.5L21 15M21 20v-5h-5"/>',
   pc:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>', drive:'<rect x="3" y="7" width="18" height="10" rx="2.5"/><path d="M17 12h.01M3 13h18"/>',
   terminal:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>', eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  cmd:'<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>',
   size:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'
 };
 const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -640,7 +663,7 @@ function identMenu(){
     {label:`You${S.me ? ` (${S.me})` : ''}`, html: cur ? dotHtml('fg3').replace('var(--t-fg3)', 'var(--fg3)') : ic('check'), run:() => setIdent('')},
     ...S.ids.map(x => ({label:`${x.name} (${qual(x)})`, html: x.id === cur ? ic('check') : dotHtml(x.color), run:() => setIdent(x.id)})),
     '-', {label:'Add identity…', icon:'plus', run:() => editIdentity(null, saved => setIdent(saved.id))},
-    {label:'Manage identities…', icon:'settings', run:openSettings, disabled:!S.ids.length}]);
+    {label:'Manage identities…', icon:'settings', run:() => openSettings('identities')}]);
 }
 function editIdentity(x, after){
   hideMenu();
@@ -1904,75 +1927,126 @@ function modal({title, body, confirm, danger, run}){
 function closeModal(){ $('#modal').hidden = true; main.focus({preventScroll:true}); }
 
 /* ---------- Settings ---------- */
-function openSettings(){
-  hideMenu();
-  const m = $('#modal');
+// Settings: a menu of sections on the left, one section at a time on the right, and a search
+// box that finds any setting across all sections.
+let setSec = 'appearance', setQuery = '';
+function settingsSections(){
   const seg = (key, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button class="${SET[key] === v ? 'on' : ''}" data-set="${key}" data-val="${v}">${l}</button>`).join('')}</div>`;
   const sw = (on, attr) => `<button class="switch${on ? ' on' : ''}" ${attr} role="switch" aria-checked="${on}"></button>`;
-  const row = (title, desc, ctl) => `<div class="set-row"><div class="txt"><b>${title}</b>${desc ? `<span>${desc}</span>` : ''}</div>${ctl}</div>`;
-  m.innerHTML = `<div class="settings" role="dialog" aria-modal="true" aria-labelledby="setTitle">
-    <div class="set-head"><h2 id="setTitle">Settings</h2><button class="iconbtn" id="setClose" aria-label="Close settings">${ic('x')}</button></div>
-    <div class="set-body">
-      <div class="set-sec"><div class="slabel">Appearance</div>
-        ${row('Theme', 'System follows your Windows setting.', seg('theme', [['system','System'],['light','Light'],['dark','Dark']]))}
-        ${row('Density', 'Compact fits more items on screen.', seg('density', [['comfortable','Comfortable'],['compact','Compact']]))}
-        ${row('Thumbnails', 'Show previews of photos, videos and documents in icon view.', sw(SET.thumbs, 'data-toggle="thumbs"'))}
-      </div>
-      <div class="set-sec"><div class="slabel">Browsing</div>
-        ${row('Open items with', '', seg('singleClick', [[false,'Double-click'],[true,'Single click']]))}
-        ${row('Start in', 'Where Files opens when you start it.', seg('start', [['last','Last tabs'],['pc','This PC'],['home','Home folder']]))}
-        ${row('New tabs open', 'Where the + button and Ctrl+T take you.', seg('newTab', [['current','Current folder'],['pc','This PC'],['home','Home folder']]))}
-        ${row('Show file extensions', 'Show endings like .jpg and .docx in file names.', sw(SET.showExt, 'data-toggle="showExt"'))}
-        ${row('Show hidden items', 'Include hidden and system files.', sw(S.hidden, 'data-toggle="hidden"'))}
-        ${row('Folders first', 'Keep folders above files when sorting.', sw(SET.foldersFirst, 'data-toggle="foldersFirst"'))}
-        ${row('Trust iCloud and OneDrive downloads', 'Open files downloaded from iCloud or OneDrive without the “trusted source” prompt. Files from other sites still ask.', sw(SET.trustCloud, 'data-toggle="trustCloud"'))}
-      </div>
-      <div class="set-sec"><div class="slabel">Sidebar</div>
-        ${row('Show Library', 'Recent folders, Starred and Recycle Bin.', sw(SET.showLibrary, 'data-toggle="showLibrary"'))}
-        ${row('Show Tags', 'The colored tags you give files and folders.', sw(SET.showTags, 'data-toggle="showTags"'))}
-      </div>
-      <div class="set-sec"><div class="slabel">Deleting</div>
-        ${row('Ask before moving to the Recycle Bin', 'Permanent deletes always ask.', sw(SET.confirmTrash, 'data-toggle="confirmTrash"'))}
-      </div>
-      <div class="set-sec"><div class="slabel">Identities</div>
-        ${S.ids.map(x => row(dotHtml(x.color) + esc(x.name), esc(qual(x)), `<div class="idrow-btns"><button class="btn sm" data-idedit="${esc(x.id)}">Edit</button><button class="btn sm" data-iddel="${esc(x.id)}">Remove</button></div>`)).join('')}
-        ${row(S.ids.length ? 'Add another identity' : 'Add an identity', 'Open network folders as another Windows or domain account. Pick it per tab with the account button.', `<button class="btn sm" data-idadd="1">Add</button>`)}
-      </div>
-      <div class="set-sec"><div class="slabel">Your data in Files</div>
-        ${row('Recent folders', plural(S.recent.length, 'folder') + ' remembered.', `<button class="btn sm" data-clear="recent">Clear</button>`)}
-        ${row('Stars and tags', `${plural(Object.keys(S.stars).length, 'starred item')}, ${plural(Object.keys(S.tags).length, 'tagged item')}.`, `<button class="btn sm" data-clear="marks">Remove all</button>`)}
-        ${row('Favorites', plural(S.pins.length, 'pinned folder') + ' in the sidebar.', `<button class="btn sm" data-clear="pins">Remove all</button>`)}
-      </div>
-      <div class="set-foot">Files 0.1.0 · Settings are saved on this PC.</div>
-    </div></div>`;
-  m.hidden = false;
-  m.onclick = e => {
-    if (e.target === m || e.target.closest('#setClose')){ closeModal(); return; }
-    const s = e.target.closest('[data-set]');
-    if (s){ const k = s.dataset.set; let v = s.dataset.val; if (v === 'true' || v === 'false') v = v === 'true'; SET[k] = v; return settingsChanged(); }
-    const t = e.target.closest('[data-toggle]');
-    if (t){ const k = t.dataset.toggle; if (k === 'hidden'){ S.hidden = !S.hidden; S.tree.clear(); } else SET[k] = !SET[k]; return settingsChanged(); }
-    if (e.target.closest('[data-idadd]')) return editIdentity(null, () => openSettings());
-    const ie = e.target.closest('[data-idedit]');
-    if (ie){ const x = identOf(ie.dataset.idedit); if (x) editIdentity(x, () => openSettings()); return; }
-    const idl = e.target.closest('[data-iddel]');
-    if (idl){ const x = identOf(idl.dataset.iddel); if (x) removeIdentity(x); return; }
-    const c = e.target.closest('[data-clear]');
-    if (c){
-      const k = c.dataset.clear;
-      if (k === 'recent') S.recent = [];
-      if (k === 'marks'){ S.stars = {}; S.tags = {}; }
-      if (k === 'pins') S.pins = [];
-      toast(k === 'recent' ? 'Recent folders cleared' : k === 'marks' ? 'Stars and tags removed' : 'Favorites removed');
-      settingsChanged();
-    }
-  };
-  $('#setClose').focus();
+  const r = (title, desc, ctl, extra = '') => ({title, desc, ctl, find:(title + ' ' + desc + ' ' + extra).toLowerCase()});
+  return [
+    {id:'appearance', label:'Appearance', icon:'eye', desc:'How Files looks.', rows:[
+      r('Theme', 'System follows your Windows setting.', seg('theme', [['system','System'],['light','Light'],['dark','Dark']]), 'dark mode light mode colors'),
+      r('Density', 'Compact fits more items on screen.', seg('density', [['comfortable','Comfortable'],['compact','Compact']]), 'size spacing small'),
+      r('Thumbnails', 'Show previews of photos, videos and documents in icon view.', sw(SET.thumbs, 'data-toggle="thumbs"'), 'pictures images preview'),
+      r('Show file extensions', 'Show endings like .jpg and .docx in file names.', sw(SET.showExt, 'data-toggle="showExt"'), 'file type ending'),
+    ]},
+    {id:'browsing', label:'Browsing', icon:'folder', desc:'Opening, sorting and which files you see.', rows:[
+      r('Open items with', 'How many clicks open a file or folder.', seg('singleClick', [[false,'Double-click'],[true,'Single click']]), 'click'),
+      r('Folders first', 'Keep folders above files when sorting.', sw(SET.foldersFirst, 'data-toggle="foldersFirst"'), 'sort order'),
+      r('Show hidden items', 'Include hidden and system files.', sw(S.hidden, 'data-toggle="hidden"'), 'system files'),
+      r('Trust iCloud and OneDrive downloads', 'Open files downloaded from iCloud or OneDrive without the “trusted source” prompt. Files from other sites still ask.', sw(SET.trustCloud, 'data-toggle="trustCloud"'), 'security warning prompt'),
+    ]},
+    {id:'tabs', label:'Start and tabs', icon:'tab', desc:'Where Files opens, and where new tabs go.', rows:[
+      r('Start in', 'Where Files opens when you start it.', seg('start', [['last','Last tabs'],['pc','This PC'],['home','Home folder']]), 'startup launch open'),
+      r('New tabs open', 'Where the + button and Ctrl+T take you.', seg('newTab', [['current','Current folder'],['pc','This PC'],['home','Home folder']]), 'new tab'),
+    ]},
+    {id:'sidebar', label:'Sidebar', icon:'panel', desc:'What the left side shows.', rows:[
+      r('Show Library', 'Recent folders, Starred and Recycle Bin.', sw(SET.showLibrary, 'data-toggle="showLibrary"'), 'recent starred recycle bin'),
+      r('Show Tags', 'The colored tags you give files and folders.', sw(SET.showTags, 'data-toggle="showTags"'), 'colors labels'),
+    ]},
+    {id:'deleting', label:'Deleting', icon:'trash', desc:'What happens when you delete.', rows:[
+      r('Ask before moving to the Recycle Bin', 'Permanent deletes always ask.', sw(SET.confirmTrash, 'data-toggle="confirmTrash"'), 'confirm delete recycle bin'),
+    ]},
+    {id:'identities', label:'Identities', icon:'share', desc:'Other Windows or domain accounts for network folders. Pick one per tab with the account button.', count:S.ids.length, rows:[
+      ...S.ids.map(x => r(dotHtml(x.color) + esc(x.name), esc(qual(x)), `<div class="idrow-btns"><button class="btn sm" data-idedit="${esc(x.id)}">Edit</button><button class="btn sm" data-iddel="${esc(x.id)}">Remove</button></div>`, 'identity account user network share')),
+      r(S.ids.length ? 'Add another identity' : 'Add an identity', 'Open network folders as another Windows or domain account.', `<button class="btn sm primary" data-idadd="1">Add</button>`, 'identity account user password domain network share credentials'),
+    ]},
+    {id:'data', label:'Your data', icon:'clock', desc:'What Files remembers on this PC.', rows:[
+      r('Recent folders', plural(S.recent.length, 'folder') + ' remembered.', `<button class="btn sm" data-clear="recent">Clear</button>`, 'history'),
+      r('Stars and tags', `${plural(Object.keys(S.stars).length, 'starred item')}, ${plural(Object.keys(S.tags).length, 'tagged item')}.`, `<button class="btn sm" data-clear="marks">Remove all</button>`, 'starred tagged'),
+      r('Favorites', plural(S.pins.length, 'pinned folder') + ' in the sidebar.', `<button class="btn sm" data-clear="pins">Remove all</button>`, 'pins pinned'),
+      r('Settings', 'Put every setting on this page back to how it was when Files was new.', `<button class="btn sm" data-clear="settings">Reset settings</button>`, 'reset default restore'),
+    ]},
+    {id:'keys', label:'Keyboard shortcuts', icon:'cmd', desc:'Everything you can do from the keyboard.', keys:[
+      ['Ctrl+K', 'Go to anything'], ['Ctrl+L', 'Type a path'], ['Ctrl+F', 'Search this folder and its subfolders'],
+      ['Ctrl+T / Ctrl+W', 'New tab / close tab'], ['Ctrl+Tab', 'Next tab'], ['Ctrl+N', 'New window'],
+      ['Ctrl+Shift+S', 'Split the view into two panes, or close the other pane'], ['Tab / F6', 'Switch between the two panes'], ['F7 / F8', 'Copy / move the selection to the other pane'],
+      ['Alt+Left / Alt+Right', 'Back / forward'], ['Alt+Up', 'Up one folder'], ['Enter', 'Open'], ['Alt+Enter', 'Properties'],
+      ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copy, cut, paste'], ['Ctrl+D', 'Duplicate'], ['F2', 'Rename'], ['Ctrl+Shift+N', 'New folder'],
+      ['Del / Shift+Del', 'Recycle Bin / delete permanently'], ['Ctrl+H', 'Show or hide hidden items'], ['Ctrl+1 / 2 / 3', 'Icons / details / columns'],
+      ['S, 1–6', 'Star, toggle a tag'], ['F5', 'Refresh'], ['Ctrl+,', 'Settings']]},
+    {id:'about', label:'About', icon:'doc', desc:'Files 0.1.0, a file explorer for Windows built with Rust and Tauri.', rows:[
+      r('Where settings are kept', 'In this PC’s app storage. Saved identities are kept in Windows Credential Manager.', '', 'storage location'),
+    ]},
+  ];
+}
+function settingsContent(){
+  const secs = settingsSections();
+  const hl = t => setQuery ? t.replace(new RegExp('(' + setQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')(?![^<]*>)', 'ig'), '<mark>$1</mark>') : t;
+  const row = x => `<div class="set-row"><div class="txt"><b>${hl(x.title)}</b>${x.desc ? `<span>${hl(x.desc)}</span>` : ''}</div>${x.ctl}</div>`;
+  const keys = sec => `<div class="set-keys">${sec.keys.filter(([k, v]) => !setQuery || (k + ' ' + v).toLowerCase().includes(setQuery)).map(([k, v]) => `<kbd>${esc(k)}</kbd><span>${hl(esc(v))}</span>`).join('')}</div>`;
+  if (setQuery){
+    const hits = secs.map(sec => ({sec, rows:(sec.rows || []).filter(x => x.find.includes(setQuery)), keys:(sec.keys || []).filter(([k, v]) => (k + ' ' + v).toLowerCase().includes(setQuery))}))
+      .filter(h => h.rows.length || h.keys.length);
+    if (!hits.length) return {html:`<div class="set-empty">No settings match “${esc(setQuery)}”.</div>`, hit:new Set()};
+    return {hit:new Set(hits.map(h => h.sec.id)), html:hits.map(h => `<div class="set-sec"><div class="slabel">${esc(h.sec.label)}</div>${h.rows.map(row).join('')}${h.keys.length ? keys(h.sec) : ''}</div>`).join('')};
+  }
+  const sec = secs.find(x => x.id === setSec) || secs[0];
+  return {hit:new Set(), html:`<div class="set-title"><h3>${ic(sec.icon)}${esc(sec.label)}</h3><p>${esc(sec.desc)}</p></div>${sec.keys ? keys(sec) : (sec.rows || []).map(row).join('')}`};
+}
+function renderSettings(){
+  const secs = settingsSections(), c = settingsContent();
+  const nav = $('.set-nav'), body = $('.set-body');
+  if (!nav || !body) return;
+  nav.classList.toggle('dim', !!setQuery);
+  nav.innerHTML = secs.map(x => `<button class="${!setQuery && x.id === setSec ? 'on' : ''}${c.hit.has(x.id) ? ' hit' : ''}" data-sec="${x.id}">${ic(x.icon)}<span>${esc(x.label)}</span>${x.count ? `<i>${x.count}</i>` : ''}</button>`).join('');
+  const scroll = body.scrollTop;
+  body.innerHTML = c.html;
+  body.scrollTop = scroll;
+}
+function openSettings(sec){
+  hideMenu();
+  if (typeof sec === 'string') setSec = sec;
+  const m = $('#modal');
+  if (m.hidden || !$('.settings')){
+    setQuery = '';
+    m.innerHTML = `<div class="settings" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+      <div class="set-head"><h2 id="setTitle">Settings</h2><label class="set-search">${ic('search')}<input id="setFind" type="search" placeholder="Find a setting" autocomplete="off" spellcheck="false" aria-label="Find a setting"></label><button class="iconbtn" id="setClose" aria-label="Close settings">${ic('x')}</button></div>
+      <div class="set-main"><nav class="set-nav" aria-label="Settings sections"></nav><div class="set-body"></div></div></div>`;
+    m.hidden = false;
+    $('#setFind').addEventListener('input', ev => { setQuery = ev.target.value.trim().toLowerCase(); renderSettings(); });
+    $('#setFind').addEventListener('keydown', ev => { if (ev.key === 'Escape' && ev.target.value){ ev.stopPropagation(); ev.preventDefault(); ev.target.value = ''; setQuery = ''; renderSettings(); } });
+    m.onclick = e => {
+      if (e.target === m || e.target.closest('#setClose')){ closeModal(); return; }
+      const sb = e.target.closest('[data-sec]');
+      if (sb){ setSec = sb.dataset.sec; setQuery = ''; $('#setFind').value = ''; renderSettings(); $('.set-body').scrollTop = 0; return; }
+      const st = e.target.closest('[data-set]');
+      if (st){ const k = st.dataset.set; let v = st.dataset.val; if (v === 'true' || v === 'false') v = v === 'true'; SET[k] = v; return settingsChanged(); }
+      const t = e.target.closest('[data-toggle]');
+      if (t){ const k = t.dataset.toggle; if (k === 'hidden'){ S.hidden = !S.hidden; S.tree.clear(); } else SET[k] = !SET[k]; return settingsChanged(); }
+      if (e.target.closest('[data-idadd]')) return editIdentity(null, () => openSettings('identities'));
+      const ie = e.target.closest('[data-idedit]');
+      if (ie){ const x = identOf(ie.dataset.idedit); if (x) editIdentity(x, () => openSettings('identities')); return; }
+      const idl = e.target.closest('[data-iddel]');
+      if (idl){ const x = identOf(idl.dataset.iddel); if (x) removeIdentity(x); return; }
+      const c = e.target.closest('[data-clear]');
+      if (c){
+        const k = c.dataset.clear;
+        if (k === 'recent') S.recent = [];
+        if (k === 'marks'){ S.stars = {}; S.tags = {}; }
+        if (k === 'pins') S.pins = [];
+        if (k === 'settings'){ SET = {...SET_DEFAULT, collapsed:[]}; S.hidden = false; S.tree.clear(); }
+        toast({recent:'Recent folders cleared', marks:'Stars and tags removed', pins:'Favorites removed', settings:'Settings reset'}[k]);
+        settingsChanged();
+      }
+    };
+    $('#setFind').focus();
+  }
+  renderSettings();
 }
 function settingsChanged(){
-  const body = $('.set-body'); const scroll = body ? body.scrollTop : 0;
-  persist(); applySettings(); render(); openSettings();
-  const b = $('.set-body'); if (b) b.scrollTop = scroll;
+  persist(); applySettings(); render(); renderSettings();
 }
 
 /* ---------- Command palette ---------- */

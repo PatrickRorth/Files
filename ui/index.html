@@ -181,17 +181,20 @@ input,textarea{font:inherit;color:inherit;user-select:text}
 .iconbtn.on{background:var(--accent-soft);color:var(--accent)}
 .navgrp{display:flex;gap:2px}
 #bMenu{display:none}
-.crumbs{flex:1;min-width:0;display:flex;align-items:center;height:32px;border:1px solid var(--line);border-radius:9px;background:var(--side);padding:0 4px;overflow:hidden;cursor:text}
+.crumbs{flex:1 1 0;min-width:min(220px, 25vw);display:flex;align-items:center;height:32px;border:1px solid var(--line);border-radius:9px;background:var(--side);padding:0 4px;overflow:hidden;cursor:text}
 .crumbs-in{display:flex;align-items:center;min-width:0;overflow:hidden}
-.crumb{display:flex;align-items:center;gap:6px;padding:3px 7px;border-radius:6px;color:var(--fg2);white-space:nowrap;min-width:0;flex-shrink:1;overflow:hidden;text-overflow:ellipsis}
-.crumb:last-child{color:var(--fg);font-weight:600;flex-shrink:0}
+/* Crumbs keep their full names; when the path doesn't fit, the top folders fold into "…" (fitCrumbs). */
+.crumb{display:flex;align-items:center;gap:6px;padding:3px 7px;border-radius:6px;color:var(--fg2);white-space:nowrap;flex:none}
+.crumb:last-child{color:var(--fg);font-weight:600;flex:0 1 auto;min-width:0}
+.crumb .cn{overflow:hidden;text-overflow:ellipsis}
+.crumb.more{color:var(--fg3);padding:3px 6px;letter-spacing:1px}
 .crumb:hover{background:var(--hover);color:var(--fg)}
 .crumb .ic{width:14px;height:14px}
 .csep{color:var(--fg3);flex:none;display:grid;place-items:center;width:18px;height:22px;border-radius:5px}
 .csep:hover{background:var(--hover);color:var(--fg)}
 .csep .ic{width:12px;height:12px}
 .crumbs input{flex:1;border:0;background:none;outline:none;font-family:var(--f-mono);font-size:12.5px;padding:0 6px;min-width:0}
-.search{position:relative;width:min(300px, 34%);min-width:170px}
+.search{position:relative;flex:0 1 300px;min-width:150px}
 .search .ic{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--fg3)}
 .search input{width:100%;height:32px;border:1px solid var(--line);border-radius:9px;background:var(--side);padding:0 10px 0 32px;outline:none}
 .search input:focus{border-color:var(--accent);background:var(--bg);box-shadow:0 0 0 3px var(--accent-soft)}
@@ -1253,13 +1256,35 @@ function renderToolbar(){
   if (editingPath) return;
   // Each chevron lists the folders inside the crumb before it, like Explorer.
   const sep = p => `<span class="csep" data-sub="${esc(p)}" title="Folders in ${esc(locName(p))}">${ic('fwd')}</span>`;
-  let html = `<span class="crumb" data-loc="${PC}">${ic('pc')}${isPath(t.loc) ? '' : esc(locName(PC))}</span>`;
+  let html = `<span class="crumb" data-loc="${PC}">${ic('pc')}${isPath(t.loc) ? '' : `<span class="cn">${esc(locName(PC))}</span>`}</span>`;
   if (isPath(t.loc)){
-    html += sep(PC) + chain(t.loc).map((p, i, a) => `<span class="crumb" data-loc="${esc(p)}" data-drop="${esc(p)}">${esc(displayName(p))}</span>${i < a.length - 1 ? sep(p) : ''}`).join('');
-  } else if (t.loc !== PC) html = `<span class="crumb" data-loc="${esc(t.loc)}">${t.loc.startsWith('::tag:') ? tagDot(t.loc.slice(6)) : ic(locIcon(t.loc))}${esc(locName(t.loc))}</span>`;
-  if (t.q) html += `<span class="csep">${ic('fwd')}</span><span class="crumb">Search results</span>`;
+    html += sep(PC) + `<span class="crumb more" data-more hidden title="More folders">…</span>`
+      + chain(t.loc).map((p, i, a) => `<span class="crumb" data-loc="${esc(p)}" data-drop="${esc(p)}"><span class="cn">${esc(displayName(p))}</span></span>${i < a.length - 1 ? sep(p) : ''}`).join('');
+  } else if (t.loc !== PC) html = `<span class="crumb" data-loc="${esc(t.loc)}">${t.loc.startsWith('::tag:') ? tagDot(t.loc.slice(6)) : ic(locIcon(t.loc))}<span class="cn">${esc(locName(t.loc))}</span></span>`;
+  if (t.q) html += `<span class="csep">${ic('fwd')}</span><span class="crumb"><span class="cn">Search results</span></span>`;
   $('#crumbs').innerHTML = `<div class="crumbs-in">${html}</div>`;
-  const ci = $('#crumbs .crumbs-in'); ci.scrollLeft = ci.scrollWidth;
+  fitCrumbs();
+}
+
+// Long paths: fold the top folders into "…" (click it for a menu) so the nearest folders keep their full names.
+function fitCrumbs(){
+  const ci = $('#crumbs .crumbs-in');
+  if (!ci) return;
+  const more = ci.querySelector('[data-more]');
+  if (more){
+    const path = [...ci.querySelectorAll('.crumb[data-drop]')], last = ci.lastElementChild;
+    ci.querySelectorAll(':scope > [hidden]').forEach(el => el.hidden = false);
+    more.hidden = true;
+    last.style.flexShrink = '0';
+    let k = 0;
+    while (k < path.length - 1 && ci.scrollWidth > ci.clientWidth){
+      if (k) path[k - 1].nextElementSibling.hidden = true;
+      path[k].hidden = true; more.hidden = false; k++;
+    }
+    last.style.flexShrink = '';
+    more.dataset.more = JSON.stringify(path.slice(0, k).map(c => c.dataset.loc));
+  }
+  ci.scrollLeft = ci.scrollWidth;
 }
 
 function renderHead(){
@@ -2939,6 +2964,8 @@ document.addEventListener('click', e => {
   if (a && !a.disabled){ e.stopPropagation(); act(a.dataset.act, a.dataset.arg, a); return; }
   const sub = e.target.closest('[data-sub]');
   if (sub){ e.stopPropagation(); subfolderMenu(sub, sub.dataset.sub); return; }
+  const more = e.target.closest('[data-more]');
+  if (more){ e.stopPropagation(); const r = more.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, JSON.parse(more.dataset.more || '[]').map(p => ({label:displayName(p), icon:locIcon(p), run:() => go(p)}))); return; }
   const l = e.target.closest('[data-loc]');
   if (l && !e.target.closest('.item') && l.dataset.loc){ e.stopPropagation(); go(l.dataset.loc); }
 }, true);
@@ -2985,6 +3012,7 @@ function editPath(){
   i.addEventListener('blur', () => finish(false));
 }
 $('#crumbs').addEventListener('click', e => { if (!editingPath && !e.target.closest('.crumb, .csep')) editPath(); });
+new ResizeObserver(() => { if (!editingPath) fitCrumbs(); }).observe($('#crumbs'));
 
 // Items
 let suppressClick = false;

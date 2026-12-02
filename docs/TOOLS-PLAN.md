@@ -124,7 +124,7 @@ Total: roughly 25–30 hours.
 
 - [x] 0. Tools hub
 - [x] 1. Hash check
-- [ ] 2. Folder size map
+- [x] 2. Folder size map
 - [ ] 3. Image converter
 - [ ] 4. Who is locking this file?
 - [ ] 5. Bulk rename
@@ -140,3 +140,8 @@ Total: roughly 25–30 hours.
   `runJob` in the UI). Hash check: SHA-256/SHA-1/MD5/SHA-512, expected-hash match, compare two files, Authenticode
   signature via PowerShell. Tested with `cargo test` and in the browser against the fake backend; not yet
   clicked through in the real app. Next: tool 2 (Folder size map).
+- 2026-12-02: tool 2 done (`src/tools/sizemap.rs`). Scan keeps folder totals in memory per job; the window asks
+  one level at a time; top 500 largest files with an age filter; Recycle Bin from the list updates the totals.
+  Totals match PowerShell exactly on `C:\Windows\System32\drivers`; `C:\Program Files` (30k files) scans in
+  1.6 s in a debug build. `files.exe --sizemap-test <path>` prints totals for checking. Next: tool 3 (Image
+  converter).

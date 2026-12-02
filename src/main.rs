@@ -835,6 +835,61 @@ async fn tool_signature(path: String) -> Res<tools::hash::Signature> {
     blocking(move || tools::hash::signature(&path)).await
 }
 
+/// Tool 2: scans a folder tree. The result stays in memory under `job` until `tool_sizemap_close`.
+#[tauri::command]
+async fn tool_sizemap_scan(
+    app: tauri::AppHandle,
+    jobs: tauri::State<'_, tools::jobs::Jobs>,
+    scans: tauri::State<'_, tools::sizemap::Scans>,
+    path: String,
+    job: u64,
+) -> Res<tools::sizemap::Summary> {
+    let jobs = jobs.inner().clone();
+    let scans = scans.inner().clone();
+    let flag = jobs.start(job);
+    let r = blocking(move || {
+        let mut rep = tools::jobs::Reporter::new(Some(app), job);
+        let scan = tools::sizemap::scan(&path, &flag, &mut rep)?;
+        let sum = scan.summary();
+        scans.put(job, scan);
+        Ok(sum)
+    })
+    .await;
+    jobs.finish(job);
+    r
+}
+
+#[tauri::command]
+async fn tool_sizemap_children(scans: tauri::State<'_, tools::sizemap::Scans>, job: u64, path: String) -> Res<Vec<tools::sizemap::Item>> {
+    let scans = scans.inner().clone();
+    blocking(move || {
+        let scan = scans.get(job)?;
+        let s = scan.lock().unwrap_or_else(|e| e.into_inner());
+        s.children(&path)
+    })
+    .await
+}
+
+#[tauri::command]
+fn tool_sizemap_top(scans: tauri::State<'_, tools::sizemap::Scans>, job: u64) -> Res<Vec<tools::sizemap::TopFile>> {
+    let scan = scans.get(job)?;
+    let s = scan.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(s.top())
+}
+
+#[tauri::command]
+fn tool_sizemap_forget(scans: tauri::State<'_, tools::sizemap::Scans>, job: u64, path: String, size: u64, files: u64, dir: bool) -> Res<tools::sizemap::Summary> {
+    let scan = scans.get(job)?;
+    let mut s = scan.lock().unwrap_or_else(|e| e.into_inner());
+    s.forget(&path, size, files, dir);
+    Ok(s.summary())
+}
+
+#[tauri::command]
+fn tool_sizemap_close(scans: tauri::State<'_, tools::sizemap::Scans>, job: u64) {
+    scans.drop_scan(job);
+}
+
 /* ---------- Recycle Bin ---------- */
 
 
@@ -1201,6 +1256,18 @@ fn main() {
         println!("{}", shell::thumb_test(&args[2], args[3].parse().unwrap_or(256), args[4] == "1"));
         return;
     }
+    if args.len() >= 3 && args[1] == "--sizemap-test" {
+        let t = Instant::now();
+        let flag = std::sync::atomic::AtomicBool::new(false);
+        match tools::sizemap::scan(&args[2], &flag, &mut tools::jobs::Reporter::new(None, 0)) {
+            Ok(s) => {
+                let m = s.summary();
+                println!("size={} files={} dirs={} errors={} ms={}", m.size, m.files, m.dirs, m.errors, t.elapsed().as_millis());
+            }
+            Err(e) => println!("error: {e}"),
+        }
+        return;
+    }
     if args.len() >= 3 && args[1] == "--trust-test" {
         trust_cloud_download(&args[2]);
         return;
@@ -1210,6 +1277,7 @@ fn main() {
         .manage(Watch(std::sync::Mutex::new(None)))
         .manage(Brokers::default())
         .manage(tools::jobs::Jobs::default())
+        .manage(tools::sizemap::Scans::default())
         .manage(ShellMenu(std::sync::Mutex::new(shell::spawn_menu_thread())))
         // Thumbnails: <img src="http://thumb.localhost/<encoded path>?s=256">
         .register_asynchronous_uri_scheme_protocol("thumb", move |_ctx, request, responder| {
@@ -1281,7 +1349,12 @@ fn main() {
             identity_remove,
             tool_cancel,
             tool_hash,
-            tool_signature
+            tool_signature,
+            tool_sizemap_scan,
+            tool_sizemap_children,
+            tool_sizemap_top,
+            tool_sizemap_forget,
+            tool_sizemap_close
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");

@@ -2,6 +2,7 @@
 
 pub mod hash;
 pub mod jobs;
+pub mod sizemap;
 
 /// Runs PowerShell hidden and returns its standard output. Values go in through environment
 /// variables (`FILES_ARG_*`), so paths never need quoting inside the script.

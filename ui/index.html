@@ -471,6 +471,17 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 .zact .ic{width:14px;height:14px}
 .zmore{padding:8px 12px;color:var(--fg3);font-size:12px}
 .zfiles .zrow{grid-template-columns:22px minmax(0,1fr) 78px 96px 64px}
+.igrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.ilist{border:1px solid var(--line);border-radius:10px;max-height:150px;overflow:auto;font-size:12.5px}
+.ilist div{display:flex;gap:10px;padding:5px 10px;border-bottom:1px solid var(--line)}
+.ilist div:last-child{border-bottom:0}
+.ilist span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ilist span:last-child{color:var(--fg3);font-variant-numeric:tabular-nums}
+.iopts{display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:var(--fg2)}
+.iopts label{display:flex;align-items:center;gap:7px}
+.ires{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 14px;font-size:12.5px;align-items:center}
+.ires .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ires .sz{color:var(--fg2);font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
 /* Split view: two folder panes side by side or stacked */
 .panes{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .pslot{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;position:relative}
@@ -2117,6 +2128,7 @@ function settingsChanged(){
 const TOOLS = [
   {id:'hash', label:'Check hash', icon:'shield', open:ctx => openHash(ctx)},
   {id:'sizemap', label:'Folder size map', icon:'size', open:ctx => openSizemap(ctx)},
+  {id:'image', label:'Convert images', icon:'image', open:ctx => openImageConv(ctx)},
 ];
 let toolCleanup = null, toolDrop = null, jobSeq = Math.floor(Date.now() % 1e9);
 const toolJobs = new Map();
@@ -2137,6 +2149,8 @@ function toolItemsFor(es){
   es = es.filter(e => !e.trashId && !e.drive && !e.place);
   const files = es.filter(e => !e.dir);
   if (files.length === 1 && es.length === 1) out.push({label:'Check hash', icon:'shield', run:() => openTool('hash', {path:files[0].path})});
+  const imgs = files.filter(e => IMG_IN.has(ext(e.name)));
+  if (imgs.length) out.push({label:imgs.length === 1 ? 'Convert image' : `Convert ${imgs.length} images`, icon:'image', run:() => openTool('image', {paths:imgs.map(e => e.path)})});
   if (files.length === 2 && es.length === 2) out.push({label:'Compare these two files', icon:'shield', run:() => openTool('hash', {path:files[0].path, path2:files[1].path})});
   return out;
 }
@@ -2324,6 +2338,64 @@ function openSizemap(ctx = {}){
     finally { $w('#zGo').disabled = false; $w('#zStop').hidden = true; $w('#zGo').textContent = 'Scan again'; }
   };
   if (ctx.path) $w('#zGo').click(); else $w('#zPath').focus();
+}
+
+/* Tool 3: Convert images */
+const IMG_IN = new Set('png jpg jpeg jfif webp bmp gif ico tif tiff'.split(' '));
+function openImageConv(ctx = {}){
+  let files = (ctx.paths || selected().filter(e => !e.dir && IMG_IN.has(ext(e.name))).map(e => e.path)).slice();
+  const w = toolWindow('Convert images', 'image', `
+    <div class="tfield"><span>Images</span><div class="ilist" id="iList"></div>
+      <span class="trow"><button type="button" class="btn sm" id="iSel">Use selected images</button><button type="button" class="btn sm" id="iClr">Clear</button><span class="thint">or drop images on this window</span></span></div>
+    <div class="igrid">
+      <label class="tfield"><span>Convert to</span><select id="iFmt"><option value="jpg">JPG</option><option value="png">PNG</option><option value="webp">WebP (lossless)</option><option value="bmp">BMP</option><option value="gif">GIF</option><option value="ico">ICO (icon, max 256 px)</option><option value="tiff">TIFF</option></select></label>
+      <label class="tfield" id="iQw"><span>JPG quality: <b id="iQv">85</b></span><input type="range" id="iQ" min="10" max="100" value="85" style="height:auto;padding:0;border:0;box-shadow:none"></label>
+      <label class="tfield"><span>Size</span><span class="trow"><select id="iRs" style="flex:1"><option value="keep">Keep the size</option><option value="px">Longest side, in pixels</option><option value="pct">Percent of the size</option></select><input id="iRv" type="number" min="1" value="1920" style="width:90px;flex:none" hidden></span></label>
+    </div>
+    <div class="igrid">
+      <div class="iopts"><b>Save to</b><label><input type="radio" name="iOut" value="same" checked>The same folder as each image</label><label><input type="radio" name="iOut" value="dir">This folder:</label><input id="iDir" class="tcode" spellcheck="false" style="height:30px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--fg);padding:0 10px" disabled></div>
+      <div class="iopts"><b>If a file with the new name exists</b><label><input type="radio" name="iOw" value="num" checked>Keep both (add a number)</label><label><input type="radio" name="iOw" value="replace">Replace it</label></div>
+    </div>
+    <div class="trow"><button class="btn primary" id="iGo">Convert</button><button class="btn" id="iStop" hidden>Stop</button><span class="tprog" id="iProg" hidden><i></i></span><span class="thint" id="iState"></span></div>
+    <div id="iOutBox"></div>`, cancelJob);
+  const $w = q => w.querySelector(q);
+  $w('#iDir').value = curFolder() || '';
+  const drawList = () => {
+    $w('#iList').innerHTML = files.length ? files.map(f => `<div><span title="${esc(f)}">${esc(baseName(f))}</span><span>${esc(ext(baseName(f)).toUpperCase())}</span></div>`).join('') : `<div><span class="thint">No images yet. Select images in the folder or drop them here.</span></div>`;
+    $w('#iGo').textContent = files.length > 1 ? `Convert ${files.length} images` : 'Convert';
+  };
+  const add = paths => { const ok = paths.filter(p => IMG_IN.has(ext(baseName(p)))); if (ok.length < paths.length) toast(`Skipped ${plural(paths.length - ok.length, 'file')} that Files can’t convert.`); ok.forEach(p => { if (!files.some(f => samePath(f, p))) files.push(p); }); drawList(); };
+  toolDrop = add;
+  $w('#iSel').onclick = () => { const s2 = selected().filter(e => !e.dir).map(e => e.path); if (!s2.length) return toast('Select images in the folder first.'); add(s2); };
+  $w('#iClr').onclick = () => { files = []; drawList(); $w('#iOutBox').innerHTML = ''; };
+  const syncOpts = () => { $w('#iQw').hidden = $w('#iFmt').value !== 'jpg'; const rs = $w('#iRs').value; $w('#iRv').hidden = rs === 'keep'; if (rs === 'pct' && +$w('#iRv').value > 100) $w('#iRv').value = 50; if (rs === 'px' && +$w('#iRv').value <= 100) $w('#iRv').value = 1920; $w('#iDir').disabled = !w.querySelector('[name=iOut][value=dir]').checked; };
+  ['#iFmt', '#iRs'].forEach(q => $w(q).onchange = syncOpts);
+  w.querySelectorAll('[name=iOut]').forEach(r => r.onchange = syncOpts);
+  $w('#iQ').oninput = () => $w('#iQv').textContent = $w('#iQ').value;
+  $w('#iStop').onclick = cancelJob;
+  $w('#iGo').onclick = async () => {
+    if (!files.length) return toast('Add some images first.', true);
+    const toDir = w.querySelector('[name=iOut][value=dir]').checked;
+    const options = {format:$w('#iFmt').value, quality:+$w('#iQ').value, resize:$w('#iRs').value, resizeValue:+$w('#iRv').value || 0,
+      outDir: toDir ? normalizeTyped($w('#iDir').value) : '', overwrite: w.querySelector('[name=iOw][value=replace]').checked};
+    if (toDir && !options.outDir) return toast('Type the folder to save to.', true);
+    $w('#iGo').disabled = true; $w('#iStop').hidden = false; $w('#iOutBox').innerHTML = '';
+    try {
+      const res = await runJob('tool_image_convert', {files, options}, $w('#iProg'), $w('#iState'), p => p.done < p.total ? `Converting ${p.done + 1} of ${p.total} · ${p.label}` : 'Done');
+      const ok = res.filter(r => !r.error), bad = res.filter(r => r.error);
+      const before = ok.reduce((a, r) => a + r.before, 0), after = ok.reduce((a, r) => a + r.after, 0);
+      const change = before ? Math.round((after - before) / before * 100) : 0;
+      $w('#iState').textContent = '';
+      $w('#iOutBox').innerHTML = `<div class="tbox"><div class="tbig">${bad.length ? `<span class="badge ${ok.length ? 'na' : 'bad'}">${ok.length} of ${res.length} converted</span>` : `<span class="badge ok">${ic('check')}Done</span>`} ${ok.length ? `${fmtSize(before)} → ${fmtSize(after)} (${change > 0 ? '+' : ''}${change}%)` : ''}</div>
+        <div class="ires">${res.map(r => r.error ? `<span class="nm" title="${esc(r.src)}">${esc(baseName(r.src))}</span><span class="sz" style="color:var(--danger)">${esc(r.error)}</span><span class="badge bad">${ic('x')}</span>`
+          : `<span class="nm" title="${esc(r.out)}">${esc(baseName(r.src))} → <b>${esc(baseName(r.out))}</b></span><span class="sz">${fmtSize(r.before)} → ${fmtSize(r.after)}</span><button class="btn sm" data-ishow="${esc(r.out)}">${ic('open')}Show</button>`).join('')}</div></div>`;
+      if (res.length > ok.length || res.length < files.length) toast(res.length < files.length ? 'Stopped before all images were converted.' : `${plural(bad.length, 'image')} couldn’t be converted.`, true);
+      S.cache.clear(); refresh({keep:true, quiet:true});
+    } catch (e){ $w('#iState').textContent = ''; err(e); }
+    finally { $w('#iGo').disabled = false; $w('#iStop').hidden = true; }
+  };
+  w.addEventListener('click', ev => { const b = ev.target.closest('[data-ishow]'); if (b){ const p = b.dataset.ishow; closeModal(); go(parentOf(p), {select:p}); } });
+  drawList(); syncOpts();
 }
 
 /* ---------- Command palette ---------- */

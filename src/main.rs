@@ -890,6 +890,26 @@ fn tool_sizemap_close(scans: tauri::State<'_, tools::sizemap::Scans>, job: u64) 
     scans.drop_scan(job);
 }
 
+/// Tool 3: converts images. Each file gets its own result, so one bad file doesn't stop the batch.
+#[tauri::command]
+async fn tool_image_convert(
+    app: tauri::AppHandle,
+    jobs: tauri::State<'_, tools::jobs::Jobs>,
+    files: Vec<String>,
+    options: tools::image::Options,
+    job: u64,
+) -> Res<Vec<tools::image::Converted>> {
+    let jobs = jobs.inner().clone();
+    let flag = jobs.start(job);
+    let r = blocking(move || {
+        let mut rep = tools::jobs::Reporter::new(Some(app), job);
+        Ok(tools::image::convert_all(&files, &options, &flag, &mut rep))
+    })
+    .await;
+    jobs.finish(job);
+    r
+}
+
 /* ---------- Recycle Bin ---------- */
 
 
@@ -1354,7 +1374,8 @@ fn main() {
             tool_sizemap_children,
             tool_sizemap_top,
             tool_sizemap_forget,
-            tool_sizemap_close
+            tool_sizemap_close,
+            tool_image_convert
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");

@@ -125,7 +125,7 @@ Total: roughly 25–30 hours.
 - [x] 0. Tools hub
 - [x] 1. Hash check
 - [x] 2. Folder size map
-- [ ] 3. Image converter
+- [x] 3. Image converter
 - [ ] 4. Who is locking this file?
 - [ ] 5. Bulk rename
 - [ ] 6. Duplicate finder
@@ -145,3 +145,8 @@ Total: roughly 25–30 hours.
   Totals match PowerShell exactly on `C:\Windows\System32\drivers`; `C:\Program Files` (30k files) scans in
   1.6 s in a debug build. `files.exe --sizemap-test <path>` prints totals for checking. Next: tool 3 (Image
   converter).
+- 2026-12-02: tool 3 done (`src/tools/image.rs`). PNG/JPG/WebP (lossless)/BMP/GIF/ICO/TIFF, JPG quality,
+  resize by longest side or percent (never enlarges; ICO capped at 256 px), save next to each image or in a chosen
+  folder, keep both or replace. JPG puts transparency on white. Unit test converts a PNG to every format and back.
+  Right-click images → Tools → Convert. Not done: HEIC input (needs Windows' WIC codec). Next: tool 4 (Who is
+  locking this file?).

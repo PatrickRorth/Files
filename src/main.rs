@@ -4,6 +4,7 @@
 
 mod broker;
 mod default_fm;
+mod queue;
 mod identity;
 mod shell;
 mod tools;
@@ -239,18 +240,35 @@ fn remove_any(p: &Path) -> io::Result<()> {
     }
 }
 
+/// A file that gets replaced goes to the Recycle Bin, so a wrong "Replace" can be undone (tests delete it).
+fn discard_replaced(p: &Path) -> Res<()> {
+    #[cfg(test)]
+    {
+        remove_any(p).map_err(friendly)
+    }
+    #[cfg(not(test))]
+    {
+        trash::delete(p).map_err(|e| e.to_string())
+    }
+}
+
 fn same_path(a: &Path, b: &Path) -> bool {
     if cfg!(windows) {
-        lossy(a).trim_end_matches('\\').to_lowercase() == lossy(b).trim_end_matches('\\').to_lowercase()
+        win_key(a) == win_key(b)
     } else {
         a == b
     }
 }
 
+/// A path as Windows compares it: case-insensitive, / and \ the same, no trailing slash.
+fn win_key(p: &Path) -> String {
+    lossy(p).replace('/', "\\").trim_end_matches('\\').to_lowercase()
+}
+
 fn is_within(child: &Path, parent: &Path) -> bool {
     if cfg!(windows) {
-        let c = lossy(child).to_lowercase();
-        let mut p = lossy(parent).to_lowercase();
+        let c = win_key(child);
+        let mut p = win_key(parent);
         if !p.ends_with('\\') {
             p.push('\\');
         }
@@ -1284,6 +1302,39 @@ fn new_window() -> Res<()> {
     std::process::Command::new(exe).arg("--new-window").spawn().map(|_| ()).map_err(friendly)
 }
 
+/* ---------- Copy queue ---------- */
+
+#[tauri::command]
+fn queue_add(app: tauri::AppHandle, q: tauri::State<'_, queue::Queue>, paths: Vec<String>, dest: String, copy: bool) -> u64 {
+    q.set_app(app);
+    q.add(paths, dest, copy)
+}
+
+#[tauri::command]
+fn queue_list(q: tauri::State<'_, queue::Queue>) -> Vec<queue::Job> {
+    q.list()
+}
+
+#[tauri::command]
+fn queue_pause(q: tauri::State<'_, queue::Queue>, id: u64, pause: bool) {
+    q.pause(id, pause)
+}
+
+#[tauri::command]
+fn queue_cancel(q: tauri::State<'_, queue::Queue>, id: u64) {
+    q.cancel(id)
+}
+
+#[tauri::command]
+fn queue_resolve(q: tauri::State<'_, queue::Queue>, id: u64, choice: queue::Choice, all: bool) {
+    q.resolve(id, choice, all)
+}
+
+#[tauri::command]
+fn queue_clear(q: tauri::State<'_, queue::Queue>, id: Option<u64>) {
+    q.clear(id)
+}
+
 /* ---------- Files as the default file manager ---------- */
 
 /// The paths files.exe was started with, handed to the window once.
@@ -1460,6 +1511,7 @@ fn main() {
     }
     builder
         .manage(StartRequest(std::sync::Mutex::new(Some(request))))
+        .manage(queue::Queue::default())
         .manage(Watch(std::sync::Mutex::new(None)))
         .manage(Brokers::default())
         .manage(tools::jobs::Jobs::default())
@@ -1555,7 +1607,13 @@ fn main() {
             startup_request,
             default_fm_status,
             default_fm_set,
-            open_in_explorer
+            open_in_explorer,
+            queue_add,
+            queue_list,
+            queue_pause,
+            queue_cancel,
+            queue_resolve,
+            queue_clear
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");

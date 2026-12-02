@@ -35,6 +35,14 @@ Files (in the running window, as a new tab). Control Panel and other special pla
 Turning it off restores File Explorer exactly; [docs/restore-explorer.reg](docs/restore-explorer.reg) does the same by
 double-click. `files.exe <folder>` and `files.exe /select,<file>` work like `explorer.exe`.
 
+## Copy queue
+
+Copying and moving run in a panel above the status bar: progress, speed and time left, with Pause, Resume and
+Stop. When a name already exists, Files shows both files' size and date and asks Replace (the old one goes to the
+Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the job. Errors don't stop the job;
+it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
+their window.
+
 ## Tools
 
 The wrench button in the toolbar, the command palette (Ctrl+K) and right-click → Tools open these:

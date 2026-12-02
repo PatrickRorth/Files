@@ -225,6 +225,24 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .status{display:flex;align-items:center;gap:14px;padding:0 16px;height:28px;border-top:1px solid var(--line);color:var(--fg3);font-size:12px;flex:none;white-space:nowrap;overflow:hidden}
 .status .grow{flex:1}
 .status b{color:var(--fg2);font-weight:500}
+#qpanel{position:absolute;right:12px;bottom:36px;z-index:70;width:min(380px, calc(100% - 24px));max-height:50vh;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.qjob{background:var(--raise);border:1px solid var(--line);border-radius:12px;box-shadow:var(--pop);padding:10px 12px;display:flex;flex-direction:column;gap:6px;font-size:12.5px}
+.qjob.bad{border-color:var(--danger)}
+.qtop{display:flex;align-items:center;gap:8px;min-width:0}
+.qtop b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}
+.qbtns{display:flex;gap:2px;flex:none}
+.qbtns .iconbtn{width:24px;height:24px}
+.qbar{height:5px;border-radius:3px;background:var(--line);overflow:hidden;position:relative}
+.qbar i{display:block;height:100%;background:var(--accent);border-radius:3px;transition:width .2s}
+.qbar.ind i{width:35% !important;position:absolute;animation:qind 1.2s ease-in-out infinite}
+@keyframes qind{from{left:-35%}to{left:100%}}
+.qsub{color:var(--fg3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qerr summary{cursor:pointer;color:var(--fg2)}
+.qerr div{color:var(--fg3);font-size:12px;overflow-wrap:anywhere;padding:2px 0}
+#qconf{z-index:95}
+.qcmp{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.qside{border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--fg2)}
+.qside b{color:var(--fg);font-weight:550}
 
 /* Grid */
 .grid{display:grid;grid-template-columns:repeat(auto-fill, minmax(118px, 1fr));gap:6px;padding:2px 4px}
@@ -631,10 +649,12 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
     </div>
     <div class="status" id="status"></div>
     <div id="toast"></div>
+    <div id="qpanel" hidden></div>
   </section>
   <aside class="preview" id="preview"></aside>
 </div>
 <div class="scrim" id="modal" hidden></div>
+<div id="qconf" class="scrim" hidden></div>
 <div class="scrim" id="palette" hidden></div>
 
 
@@ -699,7 +719,7 @@ const ICONS = {
   box:'<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
   apps:'<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="3.25"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><path d="M16.75 13.5v6.5M13.5 16.75H20"/>',
   print:'<path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/>',
-  play:'<path d="M7 4.5l12 7.5-12 7.5z"/>',
+  play:'<path d="M7 4.5l12 7.5-12 7.5z"/>', pause:'<path d="M8 5v14M16 5v14"/>',
   settings:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   tab:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h7V5"/>', refresh:'<path d="M20 11a8 8 0 0 0-14.6-4.5L3 9M3 4v5h5M4 13a8 8 0 0 0 14.6 4.5L21 15M21 20v-5h-5"/>',
   pc:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>', drive:'<rect x="3" y="7" width="18" height="10" rx="2.5"/><path d="M17 12h.01M3 13h18"/>',
@@ -1752,6 +1772,13 @@ async function transfer(paths, dest, copy, toId){
     const how = await askCopyMethod(copy, paths.length, dest);
     if (!how) return false;
     if (how === 'robocopy'){ openRobocopy({sources:paths, dest, mov:!copy}); return true; }
+    // The normal way runs in the copy queue: progress, pause, stop and name conflicts show in the panel.
+    try {
+      const id = await invoke('queue_add', {paths, dest, copy});
+      QMINE.set(id, {copy, dest, paths});
+      qUpdate();
+      return true;
+    } catch (e){ err(e); return false; }
   }
   try {
     const out = await busy(`${copy ? 'Copying' : 'Moving'} ${plural(paths.length, 'item')} to ${displayName(dest)}…`, () => invoke(copy ? 'copy_items' : 'move_items', {paths, dest, identity}));
@@ -2890,12 +2917,13 @@ function openRobocopy(ctx = {}){
     </div>
     <div class="tfield"><span>Command</span><pre class="rbcmd" id="rbCmd"></pre><span class="trow"><button type="button" class="btn sm" id="rbCopyCmd">Copy command</button><span class="thint" id="rbPlanErr"></span></span></div>
     <div class="trow"><button class="btn primary" id="rbGo">Start</button><button class="btn" id="rbStop" hidden>Stop</button><span class="tprog" id="rbProg" hidden><i></i></span><span class="thint" id="rbState"></span></div>
-    <div id="rbOut"></div>`, cancelJob);
+    <div id="rbOut"></div>`, () => { closed = true; });
   w.classList.add('wide');
   const $w = q => w.querySelector(q);
   $w('#rbDest').value = ctx.dest || '';
   if (ctx.mov) w.querySelector('[name=rbMode][value=move]').checked = true;
-  let planT = 0, armed = false, running = false, lastCmd = '';
+  let planT = 0, armed = false, running = 0, lastCmd = '', closed = false;
+  const gone = () => closed || !w.isConnected;
   const drawList = () => {
     $w('#rbList').innerHTML = sources.length ? sources.map((p, i) => `<div><span title="${esc(p)}">${esc(baseName(p) || p)}</span><span><button class="iconbtn" data-rbdel="${i}" title="Remove" style="width:22px;height:22px">${ic('x')}</button></span></div>`).join('')
       : `<div><span class="thint">Nothing yet. Select files or folders, add a folder, or drop them here.</span></div>`;
@@ -2923,7 +2951,7 @@ function openRobocopy(ctx = {}){
         const steps = await invoke('tool_robocopy_plan', {options:o});
         lastCmd = steps.map(s => s.command).join('\n');
         $w('#rbCmd').textContent = lastCmd; $w('#rbPlanErr').textContent = steps.length > 1 ? `${steps.length} Robocopy runs, one after the other.` : '';
-        $w('#rbGo').disabled = running;
+        $w('#rbGo').disabled = !!running;
       } catch (e){ $w('#rbCmd').textContent = lastCmd = ''; $w('#rbPlanErr').textContent = String(e); $w('#rbGo').disabled = true; }
     }, 120);
   };
@@ -2946,19 +2974,27 @@ function openRobocopy(ctx = {}){
     $w('#rbLog').value = join(p, `robocopy-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.txt`); sync();
   };
   $w('#rbCopyCmd').onclick = () => lastCmd ? copyText(lastCmd, 'Command copied') : toast('There’s no command yet.', true);
-  $w('#rbStop').onclick = cancelJob;
+  $w('#rbStop').onclick = () => { if (running) invoke('tool_cancel', {job:running}).catch(() => {}); };
   $w('#rbGo').onclick = async () => {
     const o = opts();
     if (o.mirror && !o.testOnly && !armed){
       armed = true; $w('#rbGo').textContent = 'Click again: Mirror deletes extra files in the destination'; $w('#rbGo').classList.add('danger'); return;
     }
-    running = true; $w('#rbGo').disabled = true; $w('#rbStop').hidden = false; $w('#rbOut').innerHTML = '';
+    // The run also shows in the copy queue panel, and keeps going if this window is closed.
+    const job = newJob(), rb = {job, title:`Robocopy: ${o.mov ? 'moving' : 'copying'} to ${displayName(o.dest)}`, done:0, total:0, label:''};
+    running = job; QROBO.set(job, rb); renderQueue();
+    $w('#rbGo').disabled = true; $w('#rbStop').hidden = false; $w('#rbOut').innerHTML = '';
     try {
-      const s = await runJob('tool_robocopy', {options:o}, $w('#rbProg'), $w('#rbState'), p => p.total ? `${p.label} · ${fmtSize(p.done)} of about ${fmtSize(p.total)}` : p.label);
+      const s = await runJob('tool_robocopy', {options:o, job}, $w('#rbProg'), $w('#rbState'), p => {
+        rb.done = p.done; rb.total = p.total; rb.label = p.label; renderQueue();
+        return p.total ? `${p.label} · ${fmtSize(p.done)} of about ${fmtSize(p.total)}` : p.label;
+      });
+      QROBO.delete(job); renderQueue();
       $w('#rbState').textContent = '';
       const bad = s.exitCode >= 8 || s.errorCount > 0;
       const head = s.cancelled ? 'Stopped' : s.testOnly ? 'Test finished. Nothing was changed.' : bad ? 'Finished with errors' : !s.files ? 'Nothing needed copying. It was already there.' : 'Done';
       const did = s.testOnly ? 'would be copied' : o.mov ? 'moved' : 'copied';
+      if (gone()) toast(`Robocopy: ${head} · ${plural(s.files, 'file')} ${did} · ${fmtSize(s.bytes)}${s.errorCount ? ` · ${plural(s.errorCount, 'error')}` : ''}`, bad);
       $w('#rbOut').innerHTML = `<div class="tbox"><div class="tbig">${bad ? `<span class="badge bad">${ic('x')}Errors</span> ` : ''}${esc(head)}</div>
         <span class="thint">${plural(s.files, 'file')} ${did} · ${fmtSize(s.bytes)}${s.errorCount ? ` · ${plural(s.errorCount, 'error')}` : ''}${s.exitCode & 2 ? ' · the destination has files that aren’t in the source' : ''}${o.log ? ` · log: ${esc(o.log)}` : ''}</span>
         ${s.errors.length ? `<div class="zlist rberr">${s.errors.map(x => `<div>${esc(x)}</div>`).join('')}${s.errorCount > s.errors.length ? `<div class="thint">…and ${s.errorCount - s.errors.length} more</div>` : ''}</div>` : ''}
@@ -2970,11 +3006,110 @@ function openRobocopy(ctx = {}){
         drawList();
       }
     } catch (e){ $w('#rbState').textContent = ''; err(e); }
-    finally { running = false; $w('#rbStop').hidden = true; sync(); }
+    finally { QROBO.delete(job); renderQueue(); running = 0; $w('#rbStop').hidden = true; if (!gone()) sync(); }
   };
   drawList(); sync();
   ($w('#rbDest').value ? $w('#rbGo') : $w('#rbDest')).focus();
 }
+
+/* ---------- Copy queue: the panel, conflicts, and what happens when a job ends ---------- */
+// Jobs this window started (id -> {copy, dest, paths}); Robocopy runs show here too (QROBO: job -> state).
+const QMINE = new Map(), QROBO = new Map();
+let QLIST = [], qConfShown = '';
+const fmtLeft = s => s < 60 ? `${Math.max(1, Math.round(s))} s left` : s < 3600 ? `about ${Math.round(s / 60)} min left` : `about ${(s / 3600).toFixed(1)} h left`;
+function qTitle(j){
+  const what = j.sources.length === 1 ? `“${baseName(j.sources[0])}”` : plural(j.sources.length, 'item');
+  const verb = j.status === 'done' ? (j.copy ? 'Copied' : 'Moved') : (j.status === 'stopped' ? 'Stopped ' + (j.copy ? 'copying' : 'moving') : (j.copy ? 'Copying' : 'Moving'));
+  return `${verb} ${what} to ${displayName(j.dest)}`;
+}
+function qLine(j){
+  if (j.status === 'queued') return 'Waits for the job before it';
+  if (j.status === 'counting') return 'Counting files…';
+  if (j.status === 'waiting') return 'Waiting for your answer';
+  if (j.status === 'done' || j.status === 'stopped'){
+    const bits = [`${plural(j.doneFiles - j.skipped, 'file')} · ${fmtSize(j.doneBytes)}`];
+    if (j.skipped) bits.push(`${j.skipped} skipped`);
+    return bits.join(' · ');
+  }
+  const bits = [`${fmtSize(j.doneBytes)} of ${fmtSize(j.totalBytes)}`];
+  if (j.status === 'paused') bits.push('Paused');
+  else if (j.bytesPerSec > 0){ bits.push(`${fmtSize(j.bytesPerSec)}/s`); if (j.totalBytes > j.doneBytes) bits.push(fmtLeft((j.totalBytes - j.doneBytes) / j.bytesPerSec)); }
+  if (j.current) bits.push(esc(j.current));
+  return bits.join(' · ');
+}
+function renderQueue(){
+  const box = $('#qpanel');
+  const jobs = QLIST.filter(j => QMINE.has(j.id));
+  const robo = [...QROBO.values()];
+  box.hidden = !jobs.length && !robo.length;
+  if (box.hidden) return;
+  box.innerHTML = jobs.map(j => {
+    const live = !['done', 'stopped'].includes(j.status), pct = j.totalBytes ? Math.min(100, j.doneBytes / j.totalBytes * 100) : (live ? 0 : 100);
+    return `<div class="qjob${j.errorCount ? ' bad' : ''}" data-qid="${j.id}">
+      <div class="qtop">${ic(j.copy ? 'copy' : 'fwd')}<b title="${esc(j.sources.join('\n'))}">${esc(qTitle(j))}</b>
+        <span class="qbtns">${live ? `<button class="iconbtn" data-qact="${j.status === 'paused' ? 'resume' : 'pause'}" title="${j.status === 'paused' ? 'Resume' : 'Pause'}">${ic(j.status === 'paused' ? 'play' : 'pause')}</button><button class="iconbtn" data-qact="stop" title="Stop">${ic('x')}</button>`
+          : `<button class="iconbtn" data-qact="close" title="Close">${ic('x')}</button>`}</span></div>
+      ${live ? `<div class="qbar${j.status === 'counting' ? ' ind' : ''}"><i style="width:${pct.toFixed(1)}%"></i></div>` : ''}
+      <div class="qsub">${qLine(j)}</div>
+      ${j.errorCount ? `<details class="qerr"><summary>${plural(j.errorCount, 'item')} couldn’t be ${j.copy ? 'copied' : 'moved'}</summary>${j.errors.map(e => `<div>${esc(e)}</div>`).join('')}</details>` : ''}
+    </div>`;
+  }).join('') + robo.map(r => `<div class="qjob" data-rbjob="${r.job}">
+      <div class="qtop">${ic('terminal')}<b>${esc(r.title)}</b><span class="qbtns"><button class="iconbtn" data-qact="rbstop" title="Stop">${ic('x')}</button></span></div>
+      <div class="qbar${r.total ? '' : ' ind'}"><i style="width:${r.total ? Math.min(100, r.done / r.total * 100).toFixed(1) : 0}%"></i></div>
+      <div class="qsub">${r.total ? `${fmtSize(r.done)} of about ${fmtSize(r.total)} · ` : ''}${esc(r.label || 'Starting…')}</div></div>`).join('');
+}
+// A job ended: tell the person, refresh what's on screen, select the new items.
+async function qFinished(j){
+  const m = QMINE.get(j.id); if (!m || m.ended) return; m.ended = true;
+  if (!j.copy) j.results.forEach((p, i) => j.movedFrom[i] && remap(j.movedFrom[i], p));
+  touchOther(j.dest, j.copy ? [] : j.movedFrom);
+  if (j.status === 'done' && !j.errorCount) toast(`${j.copy ? 'Copied' : 'Moved'} ${j.results.length === 1 ? '“' + baseName(j.results[0]) + '”' : plural(j.results.length, 'item')} to ${displayName(j.dest)}${j.skipped ? ` (${j.skipped} skipped)` : ''}`);
+  S.cache.clear();
+  if (isPath(T().loc) && (samePath(T().loc, j.dest) || j.sources.some(p => samePath(parentOf(p) || '', T().loc)))){
+    await refresh({keep:true, quiet:true});
+    if (samePath(T().loc, j.dest) && j.results.length) selectKeys(j.results);
+  }
+  if (j.status === 'done' && !j.errorCount) setTimeout(() => { QMINE.delete(j.id); invoke('queue_clear', {id:j.id}).catch(() => {}); renderQueue(); }, 3500);
+}
+function qConflict(){
+  const j = QLIST.find(x => QMINE.has(x.id) && x.conflict);
+  const box = $('#qconf');
+  if (!j){ box.hidden = true; qConfShown = ''; return; }
+  const c = j.conflict, key = j.id + '|' + c.destDir + '|' + c.name;
+  if (qConfShown === key) return;
+  qConfShown = key;
+  const when = t => t ? new Date(t).toLocaleString(undefined, {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
+  const side = (title, size, mod, dir, newer) => `<div class="qside"><b>${title}</b><span>${dir ? 'Folder' : fmtSize(size)}</span><span>${when(mod)}${newer ? ' <span class="badge ok">Newer</span>' : ''}</span></div>`;
+  box.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="qcTitle">
+    <h2 id="qcTitle">“${esc(c.name)}” is already in ${esc(displayName(c.destDir))}</h2>
+    <div class="qcmp">${side(`The one you’re ${j.copy ? 'copying' : 'moving'}`, c.srcSize, c.srcModified, c.srcDir, c.srcModified > c.dstModified + 2000)}${side('The one already there', c.dstSize, c.dstModified, c.dstDir, c.dstModified > c.srcModified + 2000)}</div>
+    <label class="cmrem"><input type="checkbox" id="qcAll">Do the same for every other name that already exists in this job</label>
+    <div class="row"><button class="btn" data-qc="skip">Skip</button><button class="btn" data-qc="keep">Keep both</button><button class="btn primary" data-qc="replace">Replace</button></div>
+    <p class="thint" style="margin:0">Replace puts the old one in the Recycle Bin. Keep both adds a number to the new one.</p></div>`;
+  box.hidden = false;
+  box.querySelector('[data-qc="replace"]').focus();
+  box.onclick = e => {
+    const b = e.target.closest('[data-qc]'); if (!b) return;
+    invoke('queue_resolve', {id:j.id, choice:b.dataset.qc, all:$('#qcAll').checked}).catch(err);
+    box.hidden = true;
+  };
+}
+function qUpdate(){
+  renderQueue(); qConflict();
+  QLIST.filter(j => QMINE.has(j.id) && ['done', 'stopped'].includes(j.status)).forEach(qFinished);
+}
+// A job can finish before queue_add returns, so qUpdate also runs right after a job is registered.
+if (TAURI && TAURI.event) TAURI.event.listen('queue', ev => { QLIST = ev.payload; qUpdate(); });
+document.addEventListener('click', e => {
+  const b = e.target.closest('#qpanel [data-qact]'); if (!b) return;
+  e.stopPropagation();
+  const card = b.closest('.qjob'), a = b.dataset.qact;
+  if (a === 'rbstop') return invoke('tool_cancel', {job:+card.dataset.rbjob}).catch(() => {});
+  const id = +card.dataset.qid;
+  if (a === 'pause' || a === 'resume') invoke('queue_pause', {id, pause:a === 'pause'}).catch(err);
+  else if (a === 'stop') invoke('queue_cancel', {id}).catch(err);
+  else if (a === 'close'){ QMINE.delete(id); invoke('queue_clear', {id}).catch(() => {}); renderQueue(); }
+}, true);
 
 /* ---------- Command palette ---------- */
 const pal = $('#palette'); let palSel = 0, palRows = [];

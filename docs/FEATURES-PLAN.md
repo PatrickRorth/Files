@@ -131,7 +131,7 @@ Total: roughly 40–45 hours.
 ## Progress
 
 - [x] 1. Files replaces File Explorer
-- [ ] 2. Copy queue and conflicts
+- [x] 2. Copy queue and conflicts
 - [ ] 3. Undo (Ctrl+Z)
 - [ ] 4. Quick look (Space)
 - [ ] 5. ZIP as a folder
@@ -158,3 +158,12 @@ Total: roughly 40–45 hours.
   opens Explorer (so programs that run explorer.exe directly, and "Show in folder" in browsers, keep using
   Explorer — Windows doesn't route those through the folder verb). Not tested: Win+E (the simulated key didn't
   reach the locked desktop). Next: feature 2 (Copy queue and conflicts).
+- 2026-12-02: feature 2 done (`src/queue.rs` + the queue panel in `ui/index.html`). Normal copy/move from paste,
+  drag and F7/F8 goes to `queue_add`; one worker thread runs jobs in order, copies with CopyFileExW (progress,
+  pause, stop; a half-copied file is deleted), moves by rename or copy+delete. Conflicts wait for
+  `queue_resolve` (Replace → Recycle Bin, Skip, Keep both → "name (2)", optional for all); folders merge. Errors are
+  collected (first 100) and shown at the end. The Robocopy window reports into the same panel and keeps running if
+  closed (a toast gives the result). Saved-identity tabs still use the old broker path (no queue yet). Tested in the
+  real app: 303 files / 1.47 GB copy, Replace, Keep-both-for-all, pause, stop, move, Robocopy with window closed.
+  Not tested: 10 000 files (300 tested), two drives in parallel (jobs run one after another for now).
+  Next: feature 3 (Undo).

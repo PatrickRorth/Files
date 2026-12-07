@@ -2,6 +2,7 @@
 // the UI in `ui/` calls these commands through Tauri's `invoke`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod archive;
 mod broker;
 mod default_fm;
 mod queue;
@@ -287,12 +288,65 @@ fn name_of(p: &Path) -> Res<String> {
 /* ---------- listing ---------- */
 
 fn op_list_dir(path: &str) -> Res<Vec<Entry>> {
-    let rd = fs::read_dir(path).map_err(friendly)?;
+    let rd = match fs::read_dir(path) {
+        Ok(rd) => rd,
+        // A ZIP file, or a folder inside one, lists like a folder.
+        Err(e) => match archive::split(path) {
+            Some((zip, inner)) => {
+                let base = path.trim_end_matches(['\\', '/']);
+                return Ok(archive::list(&zip, &inner)?.iter().map(|it| zip_entry(base, it)).collect());
+            }
+            None => return Err(friendly(e)),
+        },
+    };
     Ok(rd.flatten().filter_map(|e| make_entry(&e.path())).collect())
 }
 
+/// An entry inside a ZIP, shown at `<folder path><its name>`.
+fn zip_entry(base: &str, it: &archive::Item) -> Entry {
+    let name = it.name.rsplit('/').next().unwrap_or(&it.name).to_string();
+    Entry {
+        path: format!("{base}{}{name}", std::path::MAIN_SEPARATOR),
+        name,
+        dir: it.dir,
+        size: it.size,
+        modified: it.modified,
+        created: it.modified,
+        hidden: false,
+        system: false,
+        readonly: true,
+        link: false,
+    }
+}
+
 fn op_stat_many(paths: &[String]) -> Vec<Entry> {
-    paths.iter().filter_map(|p| make_entry(Path::new(p))).collect()
+    paths
+        .iter()
+        .filter_map(|p| {
+            make_entry(Path::new(p)).or_else(|| {
+                let (zip, inner) = archive::split(p)?;
+                let it = archive::stat(&zip, &inner)?;
+                let parent = Path::new(p).parent().map(lossy).unwrap_or_default();
+                Some(zip_entry(parent.trim_end_matches(['\\', '/']), &it))
+            })
+        })
+        .collect()
+}
+
+/// Extracts a file inside a ZIP to a temporary folder (to open or preview it) and returns that path.
+#[tauri::command]
+async fn zip_temp(path: String) -> Res<String> {
+    blocking(move || {
+        let (zip, inner) = archive::split(&path).ok_or("That file isn't inside a ZIP.")?;
+        archive::to_temp(&zip, &inner).map(|p| lossy(&p))
+    })
+    .await
+}
+
+/// Is 7-Zip installed (for 7z, rar and the other archive types)?
+#[tauri::command]
+fn seven_zip_found() -> bool {
+    archive::seven_zip().is_some()
 }
 
 #[tauri::command]
@@ -675,9 +729,16 @@ async fn trash_items_ids(paths: Vec<String>) -> Res<Vec<String>> {
 
 fn op_read_text(path: String) -> Res<Option<String>> {
     {
-        let f = fs::File::open(&path).map_err(friendly)?;
         let mut buf = Vec::new();
-        f.take(64 * 1024).read_to_end(&mut buf).map_err(friendly)?;
+        match fs::File::open(&path) {
+            Ok(f) => {
+                f.take(64 * 1024).read_to_end(&mut buf).map_err(friendly)?;
+            }
+            Err(e) => match archive::split(&path) {
+                Some((zip, inner)) => buf = archive::read_head(&zip, &inner, 64 * 1024)?,
+                None => return Err(friendly(e)),
+            },
+        }
         if buf.iter().take(8000).any(|&b| b == 0) {
             return Ok(None);
         }
@@ -1400,9 +1461,10 @@ fn new_window() -> Res<()> {
 /* ---------- Copy queue ---------- */
 
 #[tauri::command]
-fn queue_add(app: tauri::AppHandle, q: tauri::State<'_, queue::Queue>, paths: Vec<String>, dest: String, copy: bool) -> u64 {
+fn queue_add(app: tauri::AppHandle, q: tauri::State<'_, queue::Queue>, paths: Vec<String>, dest: String, copy: bool, kind: Option<String>) -> u64 {
     q.set_app(app);
-    q.add(paths, dest, copy)
+    let kind = kind.unwrap_or_else(|| if copy { "copy" } else { "move" }.into());
+    q.add(paths, dest, &kind)
 }
 
 #[tauri::command]
@@ -1678,6 +1740,8 @@ fn main() {
             trash_restore_paths,
             trash_items_ids,
             move_back,
+            zip_temp,
+            seven_zip_found,
             trash_purge,
             open_copy,
             identity_list,

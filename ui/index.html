@@ -833,6 +833,17 @@ const mkTab = (loc = PC, id = '') => ({panes:[newTab(loc, id)], active:0, split:
 const T = () => { const t = S.tabs[S.tab]; return t.panes[t.active] || t.panes[0]; };
 const allPanes = () => S.tabs.flatMap(t => t.panes);
 const VIEW = () => (S.tabs[S.tab] && T().view) || S.view;
+/* ZIP files open like folders (read-only). inZip: an item inside a ZIP; zipLoc: a location that is a ZIP or inside one. */
+const ARCH_RE = /\.(zip|7z|rar|tar|gz|tgz|bz2|tbz2|xz|txz|cab|iso|zst)$/i;
+const inZip = p => /\.zip\\/i.test(p || '');
+const zipLoc = p => /\.zip(\\|$)/i.test(p || '');
+const zipFileOf = p => ((p || '').match(/^(.*?\.zip)(\\|$)/i) || [])[1] || '';
+const archStem = n => n.replace(/\.(tar\.(gz|bz2|xz|zst)|tgz|tbz2|txz|zip|7z|rar|tar|gz|bz2|xz|cab|iso|zst)$/i, '') || n;
+function zipBlock(p){
+  if (!zipLoc(p)) return false;
+  toast('ZIP files open read-only. To change what’s inside, extract it first (right-click the ZIP → Extract).', true);
+  return true;
+}
 
 /* ---------- Saved identities (another Windows/domain account per tab) ---------- */
 const ID_COLORS = ['blue', 'purple', 'green', 'orange', 'red', 'yellow'];
@@ -1540,7 +1551,7 @@ function renderPreview(){
   if (e.dir){ pv.innerHTML = head + `<div class="pv-body">${folderInfo(e, false)}</div>`; return; }
   const k = kindOf(e), x = ext(e.name), src = fileSrc(e.path);
   let stage = `<div class="pv-stage">${TAURI ? (k !== 'app' && THUMB_KINDS.has(k) ? withThumb(e, withThumb(e, pageGlyph(e, k), 256, true), 512, false, k) : withThumb(e, pageGlyph(e, k), 256, true)) : glyph(e)}</div>`;
-  if (curId()) stage = `<div class="pv-stage">${pageGlyph(e, k)}</div>`;
+  if (curId() || inZip(e.path)) stage = `<div class="pv-stage">${pageGlyph(e, k)}</div>`;
   else if (k === 'image' && IMG_OK.has(x)) stage = `<div class="pv-stage"><img src="${esc(src)}" alt="${esc(e.name)}"></div>`;
   else if (k === 'video' && VID_OK.has(x)) stage = `<div class="pv-stage"><video src="${esc(src)}" controls playsinline preload="metadata"></video></div>`;
   else if (k === 'audio' && AUD_OK.has(x)) stage = `<div class="pv-stage" style="min-height:0">${glyph(e)}<audio src="${esc(src)}" controls preload="metadata" style="margin-top:12px"></audio></div>`;
@@ -1669,6 +1680,8 @@ function openEntry(e){
   if (!e) return;
   if (e.trashId) return;
   if (e.dir) return go(e.path);
+  if (/\.zip$/i.test(e.name) && !inZip(e.path)) return go(e.path);
+  if (inZip(e.path)) return invoke('zip_temp', {path:e.path}).then(p => invoke('open_path', {path:p, trustCloud:SET.trustCloud})).catch(err);
   if (curId()) return invoke('open_copy', {path:e.path}).then(() => toast('Opened a read-only copy. To change the file, save it somewhere else and copy it back.')).catch(err);
   // A shortcut to a folder opens the folder here, like Explorer does.
   if (ext(e.name) === 'lnk'){
@@ -1680,7 +1693,7 @@ function openEntry(e){
   invoke('open_path', {path:e.path, trustCloud:SET.trustCloud}).catch(err);
 }
 async function newFolder(){
-  const p = curFolder(); if (!p) return;
+  const p = curFolder(); if (!p || zipBlock(p)) return;
   try {
     const np = await invoke('create_folder', {parent:p, name:'New folder'});
     recordCreate(np);
@@ -1689,7 +1702,7 @@ async function newFolder(){
   } catch (e){ err(e); }
 }
 async function newFile(){
-  const p = curFolder(); if (!p) return;
+  const p = curFolder(); if (!p || zipBlock(p)) return;
   try {
     const np = await invoke('create_file', {parent:p, name:'New Text Document.txt'});
     recordCreate(np);
@@ -1699,7 +1712,7 @@ async function newFile(){
 }
 function startRename(key){
   const e = BY.get(key) || selected()[0];
-  if (!e || e.trashId || e.drive || e.place || T().loc === PC) return;
+  if (!e || e.trashId || e.drive || e.place || T().loc === PC || zipBlock(e.path)) return;
   S.sel = new Set([e.key]); S.focus = e.key; S.renaming = e.key; render();
 }
 let committing = false;
@@ -1733,7 +1746,7 @@ function remap(oldP, newP){
 }
 async function trashSel(confirmed){
   const es = selected().filter(e => !e.trashId && !e.drive && !e.place);
-  if (!es.length) return;
+  if (!es.length || zipBlock(es[0].path)) return;
   if (curId()) return deleteForever(); // Network folders have no Recycle Bin, so ask and delete permanently.
   if (SET.confirmTrash && confirmed !== true){
     return modal({title: es.length === 1 ? `Move “${es[0].name}” to the Recycle Bin?` : `Move ${es.length} items to the Recycle Bin?`,
@@ -1748,7 +1761,7 @@ async function trashSel(confirmed){
 }
 function deleteForever(){
   const es = selected().filter(e => !e.drive && !e.place);
-  if (!es.length) return;
+  if (!es.length || es.some(e => zipBlock(e.path))) return;
   const inTrash = es.some(e => e.trashId);
   modal({title: es.length === 1 ? `Permanently delete “${es[0].name}”?` : `Permanently delete ${es.length} items?`,
     body: 'This can’t be undone. The item won’t go to the Recycle Bin.', confirm:'Delete permanently', danger:true,
@@ -1797,7 +1810,7 @@ async function readClip(){
 }
 async function paste(){
   const dest = curFolder();
-  if (!dest) return;
+  if (!dest || zipBlock(dest)) return;
   const clip = await readClip();
   if (!clip) return toast('There are no files on the clipboard to paste.');
   if (!await transfer(clip.paths, dest, clip.mode === 'copy')) return;
@@ -1811,12 +1824,16 @@ async function transfer(paths, dest, copy, toId){
   const from = curId(), to = toId === undefined ? from : toId;
   if (from && to && from !== to) return toast('Copying between two different saved identities isn’t supported yet. Copy to a local folder first.', true);
   const identity = from || to;
+  if (zipBlock(dest)) return false;
+  // Items inside a ZIP are extracted (copied out); the ZIP itself is never changed.
+  const fromZip = paths.some(inZip);
+  if (fromZip) copy = true;
   paths = paths.filter(p => !samePath(p, dest) && !isInside(dest, p));
   if (!copy) paths = paths.filter(p => !samePath(parentOf(p) || '', dest));
   if (!paths.length) return false;
   // Robocopy runs as your own account, so tabs with a saved identity always copy the normal way.
   if (!identity){
-    const how = await askCopyMethod(copy, paths.length, dest);
+    const how = fromZip ? 'normal' : await askCopyMethod(copy, paths.length, dest);
     if (!how) return false;
     if (how === 'robocopy'){ openRobocopy({sources:paths, dest, mov:!copy}); return true; }
     // The normal way runs in the copy queue: progress, pause, stop and name conflicts show in the panel.
@@ -2017,7 +2034,35 @@ function tidy(items){
   return out;
 }
 
+// Archive items: extract them, or compress the selection into a ZIP.
+function queueJob(paths, dest, kind){
+  return invoke('queue_add', {paths, dest, copy:kind !== 'move', kind}).then(id => { QMINE.set(id, {copy:kind !== 'move', dest, paths, t:Date.now()}); qUpdate(); return true; }).catch(e => { err(e); return false; });
+}
+function extractHere(es){ const d = curFolder(); if (d) queueJob(es.map(e => e.path), d, 'extract'); }
+function extractEach(es){ const d = curFolder(); if (d) es.forEach(e => queueJob([e.path], join(d, archStem(e.name)), 'extract')); }
+async function extractToPicked(paths){
+  const z = zipFileOf(paths[0]);
+  let dest = null;
+  try { dest = await invoke('pick_folder', {start:parentOf(z) || null, title:'Extract to'}); } catch (e){ return err(e); }
+  if (dest) queueJob(paths, dest, 'copy');
+}
+function compressSel(es){
+  const d = curFolder(); if (!d || zipBlock(d)) return;
+  const name = (es.length === 1 ? archStem(es[0].name).replace(/\.[^.]+$/, '') || es[0].name : baseName(d) || 'Archive') + '.zip';
+  queueJob(es.map(e => e.path), join(d, name), 'compress');
+}
+function buildZipItemMenu(es){
+  const one = es.length === 1 ? es[0] : null;
+  return tidy([
+    ...(one ? [{label:'Open', icon:'open', kbd:'Enter', run:() => openEntry(one)}] : []),
+    {label:'Quick look', icon:'search', kbd:'Space', run:quickLook}, '-',
+    {label:'Extract to…', icon:'download', run:() => extractToPicked(es.map(e => e.path))},
+    ...(otherPane() ? [{label:'Extract to other pane', icon:'copy', kbd:'F7', run:() => toOther(true)}] : []),
+    {label:'Copy', icon:'copy', kbd:MOD + 'C', run:() => setClip('copy')}, '-',
+    ...(one ? [{label:'Copy path', icon:'link', run:() => copyText(one.path, 'Path copied')}] : [])]);
+}
 function buildItemMenu(es, sh){
+  if (es.some(e => inZip(e.path))) return buildZipItemMenu(es);
   const one = es.length === 1 ? es[0] : null;
   const g = classify(sh);
   const fixed = es.some(e => e.drive || e.place) && T().loc === PC;
@@ -2036,6 +2081,11 @@ function buildItemMenu(es, sh){
     if (!curFolder() && parentOf(one.path) && !one.drive && !one.place) items.push({label:'Open file location', icon:'folder', run:() => go(parentOf(one.path), {select:one.path})});
     g.device.forEach(s => { const it = shellItem(s, iconFor(s.label, 'drive')); if (it) items.push(it); });
   } else g.open.forEach(s => { const it = shellItem(s, iconFor(s.label, 'open')); if (it) items.push(it); });
+  if (curFolder() && es.every(e => !e.dir && ARCH_RE.test(e.name))){
+    items.push({label:'Extract here', icon:'download', run:() => extractHere(es)},
+      {label:one ? `Extract to “${archStem(one.name)}\\”` : 'Extract each to its own folder', icon:'folder', run:() => extractEach(es)});
+  }
+  if (curFolder() && !fixed && !es.some(e => e.drive || e.place)) items.push({label:one ? `Compress to “${(archStem(one.name).replace(/\.[^.]+$/, '') || one.name)}.zip”` : `Compress to “${baseName(curFolder())}.zip”`, icon:'box', run:() => compressSel(es)});
   const tl = toolItemsFor(es);
   if (tl.length) items.push({label:'Tools', icon:'wrench', children:tl});
   items.push('-');
@@ -2063,6 +2113,12 @@ function buildItemMenu(es, sh){
 }
 
 function buildBgMenu(dest, clip, sh){
+  if (dest && zipLoc(dest)) return tidy([
+    {label:'Extract everything here to…', icon:'download', disabled:!ITEMS.length, run:() => extractToPicked(ITEMS.map(e => e.path))},
+    {label:'Select all', icon:'check', kbd:MOD + 'A', disabled:!ITEMS.length, run:() => selectKeys(ITEMS.map(e => e.key))},
+    {label:'Refresh', icon:'refresh', kbd:'F5', run:() => refresh({keep:true})}, '-',
+    {label:'Show the ZIP in its folder', icon:'folder', run:() => go(parentOf(zipFileOf(dest)), {select:zipFileOf(dest)})},
+    {label:'Copy path', icon:'link', run:() => copyText(dest, 'Path copied')}]);
   const g = classify(sh);
   const items = [];
   if (dest){
@@ -3087,9 +3143,14 @@ function qlStep(d){
   qlShow(n);
 }
 function qlShow(e){
+  if (inZip(e.path) && !e.dir && !e.tmp && TAURI && !curId() && ['image', 'video', 'audio', 'pdf'].includes(kindOf(e))){
+    const my0 = ++QL.tok; QL.key = e.key;
+    invoke('zip_temp', {path:e.path}).then(p => { if (QL.open && my0 === QL.tok) qlShow({...e, path:p, tmp:true}); }).catch(x => { if (QL.open && my0 === QL.tok) qlShow({...e, tmp:true, failed:String(x)}); });
+    return;
+  }
   const my = ++QL.tok; QL.key = e.key;
   const box = $('#ql'), k = kindOf(e), x = ext(e.name), i = ITEMS.findIndex(y => y.key === e.key);
-  const local = TAURI && !curId() && !e.trashId, src = local ? fileSrc(e.path) : '';
+  const local = TAURI && !curId() && !e.trashId && (!inZip(e.path) || e.tmp) && !e.failed, src = local ? fileSrc(e.path) : '';
   const textLike = !e.dir && (['text', 'code'].includes(k) || ['csv', 'tsv'].includes(x) || (!x && e.size < 256 * KB));
   let body, foot = e.dir ? '' : `${KIND_LABEL[k]} · ${fmtSize(e.size)}${e.modified ? ' · ' + ffmt.format(new Date(e.modified)) : ''}`;
   if (e.dir || e.drive) body = `<div class="ql-dir" id="qlDir"><div class="ql-dhead">${e.drive ? DRIVE_SVG : FOLDER_SVG}<div><b>${esc(e.name)}</b><span id="qlSize">Counting…</span></div></div><div id="qlList" class="thint">Loading…</div></div>`;
@@ -3287,10 +3348,14 @@ function recordPermanent(paths){
 const QMINE = new Map(), QROBO = new Map();
 let QLIST = [], qConfShown = '';
 const fmtLeft = s => s < 60 ? `${Math.max(1, Math.round(s))} s left` : s < 3600 ? `about ${Math.round(s / 60)} min left` : `about ${(s / 3600).toFixed(1)} h left`;
+const QVERB = {copy:['Copying', 'Copied', 'copying'], move:['Moving', 'Moved', 'moving'], extract:['Extracting', 'Extracted', 'extracting'], compress:['Compressing', 'Compressed', 'compressing']};
+const qKind = j => QVERB[j.kind] ? j.kind : (j.copy ? 'copy' : 'move');
+const qDestDir = j => qKind(j) === 'compress' ? parentOf(j.dest) || j.dest : j.dest;
+const qTo = j => qKind(j) === 'compress' ? `into “${baseName(j.results[0] || j.dest)}”` : `to ${displayName(j.dest)}`;
 function qTitle(j){
   const what = j.sources.length === 1 ? `“${baseName(j.sources[0])}”` : plural(j.sources.length, 'item');
-  const verb = j.status === 'done' ? (j.copy ? 'Copied' : 'Moved') : (j.status === 'stopped' ? 'Stopped ' + (j.copy ? 'copying' : 'moving') : (j.copy ? 'Copying' : 'Moving'));
-  return `${verb} ${what} to ${displayName(j.dest)}`;
+  const v = QVERB[qKind(j)], verb = j.status === 'done' ? v[1] : (j.status === 'stopped' ? 'Stopped ' + v[2] : v[0]);
+  return `${verb} ${what} ${qTo(j)}`;
 }
 function qLine(j){
   if (j.status === 'queued') return 'Waits for the job before it';
@@ -3301,7 +3366,7 @@ function qLine(j){
     if (j.skipped) bits.push(`${j.skipped} skipped`);
     return bits.join(' · ');
   }
-  const bits = [`${fmtSize(j.doneBytes)} of ${fmtSize(j.totalBytes)}`];
+  const bits = j.totalBytes ? [`${fmtSize(j.doneBytes)} of ${fmtSize(j.totalBytes)}`] : [];
   if (j.status === 'paused') bits.push('Paused');
   else if (j.bytesPerSec > 0){ bits.push(`${fmtSize(j.bytesPerSec)}/s`); if (j.totalBytes > j.doneBytes) bits.push(fmtLeft((j.totalBytes - j.doneBytes) / j.bytesPerSec)); }
   if (j.current) bits.push(esc(j.current));
@@ -3316,10 +3381,10 @@ function renderQueue(){
   box.innerHTML = jobs.map(j => {
     const live = !['done', 'stopped'].includes(j.status), pct = j.totalBytes ? Math.min(100, j.doneBytes / j.totalBytes * 100) : (live ? 0 : 100);
     return `<div class="qjob${j.errorCount ? ' bad' : ''}" data-qid="${j.id}">
-      <div class="qtop">${ic(j.copy ? 'copy' : 'fwd')}<b title="${esc(j.sources.join('\n'))}">${esc(qTitle(j))}</b>
+      <div class="qtop">${ic({copy:'copy', move:'fwd', extract:'download', compress:'box'}[qKind(j)])}<b title="${esc(j.sources.join('\n'))}">${esc(qTitle(j))}</b>
         <span class="qbtns">${live ? `<button class="iconbtn" data-qact="${j.status === 'paused' ? 'resume' : 'pause'}" title="${j.status === 'paused' ? 'Resume' : 'Pause'}">${ic(j.status === 'paused' ? 'play' : 'pause')}</button><button class="iconbtn" data-qact="stop" title="Stop">${ic('x')}</button>`
           : `<button class="iconbtn" data-qact="close" title="Close">${ic('x')}</button>`}</span></div>
-      ${live ? `<div class="qbar${j.status === 'counting' ? ' ind' : ''}"><i style="width:${pct.toFixed(1)}%"></i></div>` : ''}
+      ${live ? `<div class="qbar${j.status === 'counting' || (j.status === 'running' && !j.totalBytes) ? ' ind' : ''}"><i style="width:${pct.toFixed(1)}%"></i></div>` : ''}
       <div class="qsub">${qLine(j)}</div>
       ${j.errorCount ? `<details class="qerr"><summary>${plural(j.errorCount, 'item')} couldn’t be ${j.copy ? 'copied' : 'moved'}</summary>${j.errors.map(e => `<div>${esc(e)}</div>`).join('')}</details>` : ''}
     </div>`;
@@ -3332,13 +3397,14 @@ function renderQueue(){
 async function qFinished(j){
   const m = QMINE.get(j.id); if (!m || m.ended) return; m.ended = true;
   if (!j.copy) j.results.forEach((p, i) => j.movedFrom[i] && remap(j.movedFrom[i], p));
-  recordTransfer({copy:j.copy, dest:j.dest, results:j.results, from:j.movedFrom, merged:j.merged, replaced:j.replaced, started:m.t});
-  touchOther(j.dest, j.copy ? [] : j.movedFrom);
-  if (j.status === 'done' && !j.errorCount) toast(`${j.copy ? 'Copied' : 'Moved'} ${j.results.length === 1 ? '“' + baseName(j.results[0]) + '”' : plural(j.results.length, 'item')} to ${displayName(j.dest)}${j.skipped ? ` (${j.skipped} skipped)` : ''}`);
+  const dd = qDestDir(j);
+  recordTransfer({copy:qKind(j) !== 'move', dest:dd, results:j.results, from:j.movedFrom, merged:j.merged, replaced:j.replaced, started:m.t});
+  touchOther(dd, j.copy ? [] : j.movedFrom);
+  if (j.status === 'done' && !j.errorCount) toast(qKind(j) === 'compress' ? `Compressed ${plural(j.doneFiles, 'file')} into “${baseName(j.results[0] || j.dest)}”` : `${QVERB[qKind(j)][1]} ${j.results.length === 1 ? '“' + baseName(j.results[0]) + '”' : plural(j.results.length, 'item')} to ${displayName(j.dest)}${j.skipped ? ` (${j.skipped} skipped)` : ''}`);
   S.cache.clear();
-  if (isPath(T().loc) && (samePath(T().loc, j.dest) || j.sources.some(p => samePath(parentOf(p) || '', T().loc)))){
+  if (isPath(T().loc) && (samePath(T().loc, dd) || j.sources.some(p => samePath(parentOf(p) || '', T().loc)))){
     await refresh({keep:true, quiet:true});
-    if (samePath(T().loc, j.dest) && j.results.length) selectKeys(j.results);
+    if (samePath(T().loc, dd) && j.results.length) selectKeys(j.results);
   }
   if (j.status === 'done' && !j.errorCount) setTimeout(() => { QMINE.delete(j.id); invoke('queue_clear', {id:j.id}).catch(() => {}); renderQueue(); }, 3500);
 }
@@ -3455,7 +3521,7 @@ async function goTyped(v){
   try {
     const [st] = await invoke('stat_many', {paths:[p]});
     if (!st) return toast(`Files can’t find “${p}”. Check the spelling and try again.`, true);
-    if (st.dir) go(st.path); else { go(parentOf(st.path), {select:st.path}); }
+    if (st.dir || (/\.zip$/i.test(st.path) && !inZip(st.path))) go(st.path); else { go(parentOf(st.path), {select:st.path}); }
   } catch (e){ err(e); }
 }
 

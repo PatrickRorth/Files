@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+mod archive_jobs;
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Choice {
@@ -34,6 +36,8 @@ pub struct Conflict {
 pub struct Job {
     pub id: u64,
     pub copy: bool,
+    /// "copy", "move", "extract" (archives into `dest`) or "compress" (`sources` into the ZIP file `dest`).
+    pub kind: String,
     pub dest: String,
     pub sources: Vec<String>,
     /// queued, counting, running, paused, waiting (for a conflict answer), done, stopped
@@ -119,7 +123,9 @@ impl Queue {
         }
     }
 
-    pub fn add(&self, sources: Vec<String>, dest: String, copy: bool) -> u64 {
+    pub fn add(&self, sources: Vec<String>, dest: String, kind: &str) -> u64 {
+        let copy = kind != "move";
+        let kind = kind.to_string();
         let id;
         let start_worker;
         {
@@ -127,7 +133,7 @@ impl Queue {
             s.next += 1;
             id = s.next;
             s.jobs.push_back(Job {
-                id, copy, dest, sources, status: "queued".into(), total_bytes: 0, done_bytes: 0, total_files: 0, done_files: 0,
+                id, copy, kind, dest, sources, status: "queued".into(), total_bytes: 0, done_bytes: 0, total_files: 0, done_files: 0,
                 skipped: 0, current: String::new(), bytes_per_sec: 0, error_count: 0, errors: vec![], results: vec![], moved_from: vec![],
                 merged: vec![], replaced: vec![], conflict: None, pause: false, cancel: false, answer: None, for_all: None, sample: (None, 0),
             });
@@ -237,19 +243,25 @@ impl Queue {
 
     /// Asks the window what to do with an existing name, and waits for the answer.
     fn decide(&self, id: u64, src: &Path, dst: &Path) -> Option<Choice> {
+        let sm = std::fs::metadata(src).ok();
+        let info = (sm.as_ref().map_or(0, |m| m.len()), sm.as_ref().map_or(0, modified_ms), sm.as_ref().is_some_and(|m| m.is_dir()));
+        self.decide_info(id, info, dst)
+    }
+
+    /// Like `decide`, for a source that isn't a file on disk (an entry in a ZIP): its (size, modified ms, is folder).
+    fn decide_info(&self, id: u64, src: (u64, u64, bool), dst: &Path) -> Option<Choice> {
         if let Some(all) = self.with(id, |j| j.for_all).flatten() {
             return Some(all);
         }
-        let sm = std::fs::metadata(src).ok();
         let dm = std::fs::metadata(dst).ok();
         let c = Conflict {
             name: dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             dest_dir: dst.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
-            src_size: sm.as_ref().map_or(0, |m| m.len()),
-            src_modified: sm.as_ref().map_or(0, modified_ms),
+            src_size: src.0,
+            src_modified: src.1,
             dst_size: dm.as_ref().map_or(0, |m| m.len()),
             dst_modified: dm.as_ref().map_or(0, modified_ms),
-            src_dir: sm.as_ref().is_some_and(|m| m.is_dir()),
+            src_dir: src.2,
             dst_dir: dm.as_ref().is_some_and(|m| m.is_dir()),
         };
         self.with(id, |j| {
@@ -304,8 +316,11 @@ impl Queue {
     }
 
     fn run(&self, id: u64) {
-        let Some((sources, dest, copy)) = self.with(id, |j| (j.sources.clone(), j.dest.clone(), j.copy)) else { return };
-        let (files, bytes) = count(&sources);
+        let Some((sources, dest, copy, kind)) = self.with(id, |j| (j.sources.clone(), j.dest.clone(), j.copy, j.kind.clone())) else { return };
+        if kind == "compress" {
+            return self.compress(id, &sources, &dest);
+        }
+        let (files, bytes) = archive_jobs::count(&sources, kind == "extract");
         self.with(id, |j| {
             j.total_files = files;
             j.total_bytes = bytes;
@@ -318,6 +333,22 @@ impl Queue {
                 return;
             }
             let s = PathBuf::from(src);
+            // Extracting: a ZIP goes through Files itself, other archives through 7-Zip or tar.
+            if kind == "extract" && s.is_file() && crate::archive::is_archive(&s) {
+                if crate::archive::is_zip(&s) {
+                    self.extract_zip(id, &s, "", &d);
+                } else {
+                    self.extract_external(id, &s, &d);
+                }
+                continue;
+            }
+            // Something inside a ZIP (dragged out, copied, or "Extract" on a folder in it).
+            if !s.exists() {
+                if let Some((zip, inner)) = crate::archive::split(src) {
+                    self.extract_zip(id, &zip, &inner, &d);
+                    continue;
+                }
+            }
             let Ok(name) = crate::name_of(&s) else {
                 self.error(id, format!("{src}: a whole drive can't be copied or moved."));
                 continue;
@@ -441,7 +472,7 @@ impl Queue {
 }
 
 /// Files and bytes under these paths (folders counted recursively).
-fn count(paths: &[String]) -> (u64, u64) {
+pub(crate) fn count(paths: &[String]) -> (u64, u64) {
     let (mut files, mut bytes) = (0u64, 0u64);
     let mut stack: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
     while let Some(p) = stack.pop() {
@@ -553,14 +584,14 @@ mod tests {
         let s = |p: &str| d.join(p).to_string_lossy().into_owned();
 
         // Plain copy of a folder.
-        let id = q.add(vec![s("Src")], s("Out"), true);
+        let id = q.add(vec![s("Src")], s("Out"), "copy");
         let j = wait_done(&q, id);
         assert_eq!((j.status.as_str(), j.done_files, j.done_bytes, j.error_count), ("done", 2, 6, 0), "{j:?}");
         assert_eq!(std::fs::read(d.join("Out/Src/sub/b.txt")).unwrap(), b"bbb");
 
         // Copy again: the folders merge and a.txt conflicts. Keep both for all.
         std::fs::write(d.join("Out/Src/a.txt"), b"old").unwrap();
-        let id = q.add(vec![s("Src")], s("Out"), true);
+        let id = q.add(vec![s("Src")], s("Out"), "copy");
         let j = wait_done(&q, id);
         let c = j.conflict.expect("a.txt should conflict");
         assert_eq!(c.name, "a.txt");
@@ -571,26 +602,83 @@ mod tests {
         assert_eq!(std::fs::read(d.join("Out/Src/a (2).txt")).unwrap(), b"new");
 
         // Skip leaves the old file.
-        let id = q.add(vec![s("Src/a.txt")], s("Out/Src"), true);
+        let id = q.add(vec![s("Src/a.txt")], s("Out/Src"), "copy");
         assert!(wait_done(&q, id).conflict.is_some());
         q.resolve(id, Choice::Skip, false);
         let j = wait_done(&q, id);
         assert_eq!((j.skipped, j.results.len()), (1, 0), "{j:?}");
 
         // Duplicate in the same folder: "name - Copy", no question.
-        let id = q.add(vec![s("one.txt")], d.to_string_lossy().into_owned(), true);
+        let id = q.add(vec![s("one.txt")], d.to_string_lossy().into_owned(), "copy");
         assert_eq!(wait_done(&q, id).status, "done");
         assert!(d.join("one - Copy.txt").exists());
 
         // Move: the original is gone, and undo info is recorded.
-        let id = q.add(vec![s("one.txt")], s("Out"), false);
+        let id = q.add(vec![s("one.txt")], s("Out"), "move");
         let j = wait_done(&q, id);
         assert!(!d.join("one.txt").exists() && d.join("Out/one.txt").exists());
         assert_eq!(j.moved_from, vec![s("one.txt")]);
 
         // A folder can't go into itself.
-        let id = q.add(vec![s("Src")], s("Src/sub"), true);
+        let id = q.add(vec![s("Src")], s("Src/sub"), "copy");
         assert_eq!(wait_done(&q, id).error_count, 1);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn compresses_and_extracts_zips() {
+        let d = std::env::temp_dir().join(format!("files-zipq-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("Mappe æøå/indre")).unwrap();
+        std::fs::create_dir_all(d.join("Out")).unwrap();
+        std::fs::write(d.join("Mappe æøå/blåbær.txt"), b"jam").unwrap();
+        std::fs::write(d.join("Mappe æøå/indre/x.bin"), vec![7u8; 3_000_000]).unwrap();
+        let q = Queue::default();
+        let s = |p: &str| d.join(p).to_string_lossy().into_owned();
+
+        // Compress the folder into a ZIP.
+        let id = q.add(vec![s("Mappe æøå")], s("Mappe æøå.zip"), "compress");
+        let j = wait_done(&q, id);
+        assert_eq!((j.status.as_str(), j.error_count, j.done_files), ("done", 0, 2), "{j:?}");
+        let zip = d.join("Mappe æøå.zip");
+        assert!(zip.is_file());
+
+        // Browse it like a folder.
+        let top = crate::archive::list(&zip, "").unwrap();
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0].name, "Mappe æøå");
+        let inner = crate::archive::list(&zip, "Mappe æøå").unwrap();
+        let mut names: Vec<_> = inner.iter().map(|i| i.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, vec!["Mappe æøå/blåbær.txt", "Mappe æøå/indre"]);
+        let (z, i) = crate::archive::split(&s("Mappe æøå.zip/Mappe æøå/blåbær.txt")).unwrap();
+        assert_eq!((z, i.as_str()), (zip.clone(), "Mappe æøå/blåbær.txt"));
+
+        // Extract everything into Out.
+        let id = q.add(vec![zip.to_string_lossy().into_owned()], s("Out"), "extract");
+        let j = wait_done(&q, id);
+        assert_eq!((j.status.as_str(), j.error_count, j.done_files, j.done_bytes), ("done", 0, 2, 3_000_003), "{j:?}");
+        assert_eq!(std::fs::read(d.join("Out/Mappe æøå/blåbær.txt")).unwrap(), b"jam");
+        assert_eq!(std::fs::metadata(d.join("Out/Mappe æøå/indre/x.bin")).unwrap().len(), 3_000_000);
+        assert_eq!(j.results, vec![d.join("Out").join("Mappe æøå").to_string_lossy().into_owned()]);
+
+        // Copy one folder out of the ZIP (like dragging it out): it lands as Out2/indre.
+        std::fs::create_dir_all(d.join("Out2")).unwrap();
+        let id = q.add(vec![s("Mappe æøå.zip/Mappe æøå/indre")], s("Out2"), "copy");
+        let j = wait_done(&q, id);
+        assert_eq!((j.status.as_str(), j.error_count), ("done", 0), "{j:?}");
+        assert_eq!(std::fs::metadata(d.join("Out2/indre/x.bin")).unwrap().len(), 3_000_000);
+
+        // Extracting again asks about the existing file; Skip for all.
+        let id = q.add(vec![s("Mappe æøå.zip/Mappe æøå/blåbær.txt")], s("Out2"), "copy");
+        let j = wait_done(&q, id);
+        assert_eq!((j.done_files, j.status.as_str()), (1, "done"));
+        let id = q.add(vec![s("Mappe æøå.zip/Mappe æøå/blåbær.txt")], s("Out2"), "copy");
+        let j = wait_done(&q, id);
+        assert!(j.conflict.is_some(), "{j:?}");
+        q.resolve(id, Choice::Skip, true);
+        let j = wait_done(&q, id);
+        assert_eq!((j.skipped, j.status.as_str()), (1, "done"), "{j:?}");
         std::fs::remove_dir_all(&d).ok();
     }
 }

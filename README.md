@@ -43,6 +43,13 @@ Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the 
 it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
 their window.
 
+## ZIP files
+
+A .zip opens like a folder: browse it, preview files with Space, and copy or drag files out to extract them.
+ZIPs open read-only. Right-click a ZIP for Extract here or Extract to “name\”, or any files for Compress to
+“name.zip”; these run in the copy queue. 7z, rar and tar archives extract through 7-Zip if it's installed,
+otherwise through Windows' own tar.
+
 ## Tools
 
 The wrench button in the toolbar, the command palette (Ctrl+K) and right-click → Tools open these:

@@ -134,7 +134,7 @@ Total: roughly 40–45 hours.
 - [x] 2. Copy queue and conflicts
 - [x] 3. Undo (Ctrl+Z)
 - [x] 4. Quick look (Space)
-- [ ] 5. ZIP as a folder
+- [x] 5. ZIP as a folder
 - [ ] 6. Saved Robocopy jobs and schedules
 - [ ] 7. Network: servers and shares
 - [ ] 8. Search inside files
@@ -185,3 +185,12 @@ Total: roughly 40–45 hours.
   Markdown and a PDF. Known: after clicking inside a PDF, keys go to the PDF viewer, so use the close button.
   Also fixed today: details-view columns now fit split panes, and each pane keeps its own view.
   Next: feature 5 (ZIP as a folder).
+- 2026-12-07: feature 5 done (`src/archive.rs`, `src/queue/archive_jobs.rs`, "ZIP" helpers in `ui/index.html`).
+  A .zip opens like a folder (double-click, Enter or a typed path), read-only: new, paste, rename and delete are
+  refused with a hint. Paths inside are normal paths (`C:\x\a.zip\sub\f.txt`); list, stat and text preview read
+  the ZIP; opening or Quick-looking media extracts to %TEMP%\Files-zip first. Copying out of a ZIP (paste, drag,
+  F5) is an extract job. Right-click: Extract here, Extract to “name\”, Compress to “x.zip”, all in the copy
+  queue with progress, conflicts and Stop. 7z/rar/tar etc. go through 7-Zip if installed, else Windows' tar.
+  Names: UTF-8 or the OEM code page (old Windows ZIPs), so æøå work. Tested with unit tests (æøå, 3 MB file,
+  subfolder extract, skip-all) and in the real app (compress, browse, Quick look text and image, extract, 7z).
+  Next: feature 6 (saved Robocopy jobs and schedules).

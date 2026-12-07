@@ -1781,7 +1781,16 @@ async function trashSel(confirmed){
     await busy(`Moving ${plural(es.length, 'item')} to the Recycle Bin…`, () => invoke('trash_items', {paths:es.map(e => e.path)}));
     recordTrash(es.map(e => e.path));
     toast(es.length === 1 ? `Moved “${es[0].name}” to the Recycle Bin` : `Moved ${es.length} items to the Recycle Bin`);
-  } catch (e){ err(e); }
+  } catch (e){
+    // The Recycle Bin can't take very long paths, names ending in a dot or space, or locked files.
+    S.cache.clear(); refresh({keep:true});
+    let still = [];
+    try { still = (await invoke('stat_many', {paths:es.map(x => x.path)})).map(x => x.path); } catch {}
+    const left = es.filter(x => still.some(p => samePath(p, x.path)));
+    if (!left.length) return;
+    return modal({title:'The Recycle Bin can’t take this', body:`${String((e && e.message) || e)}\n\nDelete ${left.length === 1 ? `“${left[0].name}”` : plural(left.length, 'item')} permanently instead? This can’t be undone.`,
+      confirm:'Delete permanently', danger:true, run:() => forceDelete(left.map(x => x.path))});
+  }
   S.cache.clear(); refresh({keep:true});
 }
 function deleteForever(){
@@ -1793,12 +1802,32 @@ function deleteForever(){
     run: async () => {
       try {
         if (inTrash) await busy('Deleting…', () => invoke('trash_purge', {ids:es.map(e => e.trashId)}));
+        else if (!curId()) return forceDelete(es.map(e => e.path));
         else await busy(`Deleting ${plural(es.length, 'item')}…`, () => invoke('delete_items', {paths:es.map(e => e.path)}));
         recordPermanent(es.map(e => e.path));
         toast('Deleted');
       } catch (e){ err(e); }
       S.cache.clear(); refresh({keep:true});
     }});
+}
+// Permanent delete that also handles long paths, names ending in a dot or space, read-only items and links.
+// What stays (locked or refused) is listed, with "Who is using this?" for locked files.
+async function forceDelete(paths){
+  let fails = [];
+  try { fails = await busy(`Deleting ${plural(paths.length, 'item')}…`, () => invoke('delete_force', {paths})); }
+  catch (e){ err(e); return; }
+  const gone = paths.filter(p => !fails.some(f => samePath(f.path, p) || isInside(f.path, p)));
+  if (gone.length) recordPermanent(gone);
+  S.cache.clear(); refresh({keep:true});
+  if (!fails.length) return toast(paths.length === 1 ? `Deleted “${baseName(paths[0])}”` : `Deleted ${plural(paths.length, 'item')}`);
+  const w = toolWindow('Some items couldn’t be deleted', 'trash', `
+    <p class="thint" style="margin:0">${gone.length ? `${plural(gone.length, 'item')} deleted. ` : ''}These are still there:</p>
+    <div class="zlist" style="max-height:320px">${fails.slice(0, 200).map((f, i) => `<div style="display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line)">
+      <span style="flex:1;min-width:0"><span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(f.path)}">${esc(baseName(f.path) || f.path)}</span><span class="thint">${esc(f.reason)}</span></span>
+      ${f.locked ? `<button class="btn sm" data-fdwho="${i}">${ic('lock')}Who is using this?</button>` : ''}</div>`).join('')}${fails.length > 200 ? `<div class="thint" style="padding:7px 10px">…and ${fails.length - 200} more</div>` : ''}</div>
+    <div class="trow"><button class="btn primary" id="fdAgain">Try again</button><span class="thint">Close the program that has a file open, then try again.</span></div>`);
+  w.addEventListener('click', e => { const b = e.target.closest('[data-fdwho]'); if (b) openTool('locks', {path:fails[+b.dataset.fdwho].path}); });
+  w.querySelector('#fdAgain').onclick = () => { closeModal(); forceDelete(paths.filter(p => !gone.includes(p))); };
 }
 async function restoreSel(){
   const es = selected().filter(e => e.trashId); if (!es.length) return;
@@ -2243,7 +2272,7 @@ function toast(msg, isErr){
 }
 function modal({title, body, confirm, danger, run}){
   const m = $('#modal');
-  m.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="mTitle"><h2 id="mTitle">${esc(title)}</h2><p>${esc(body)}</p><div class="row"><button class="btn" id="mCancel">Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" id="mOk">${esc(confirm)}</button></div></div>`;
+  m.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="mTitle"><h2 id="mTitle">${esc(title)}</h2><p style="white-space:pre-line">${esc(body)}</p><div class="row"><button class="btn" id="mCancel">Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" id="mOk">${esc(confirm)}</button></div></div>`;
   m.hidden = false;
   $('#mCancel').onclick = closeModal;
   $('#mOk').onclick = () => { closeModal(); run(); };

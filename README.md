@@ -43,6 +43,12 @@ Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the 
 it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
 their window.
 
+## Delete the undeletable
+
+Delete permanently (Shift+Del) also removes what Windows' own delete refuses: very long paths, names ending in
+a dot or space, read-only and system files. If the Recycle Bin refuses something, Files offers to delete it
+permanently. Files that are open in a program are listed with "Who is using this?" and Try again.
+
 ## Search inside files
 
 Click the document button in the search box (or press Ctrl+Shift+F), type a word and press Enter. Files reads

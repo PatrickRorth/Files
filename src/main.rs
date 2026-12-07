@@ -5,6 +5,7 @@
 mod archive;
 mod broker;
 mod default_fm;
+mod forcedel;
 mod queue;
 mod identity;
 mod network;
@@ -129,7 +130,8 @@ fn lossy(p: &Path) -> String {
 }
 
 fn make_entry(path: &Path) -> Option<Entry> {
-    let sm = fs::symlink_metadata(path).ok()?;
+    // Names ending in a dot or space only answer to their exact (verbatim) path.
+    let sm = fs::symlink_metadata(path).or_else(|_| fs::symlink_metadata(forcedel::verbatim(path))).ok()?;
     let link = sm.file_type().is_symlink();
     let md = if link {
         fs::metadata(path).unwrap_or_else(|_| sm.clone())
@@ -629,14 +631,26 @@ fn op_create_file(parent: String, name: String) -> Res<String> {
 
 #[tauri::command]
 async fn trash_items(paths: Vec<String>) -> Res<()> {
-    blocking(move || trash::delete_all(&paths).map_err(|e| format!("Couldn't move to the Recycle Bin: {e}"))).await
+    blocking(move || {
+        trash::delete_all(&paths).map_err(|_| {
+            "Windows couldn't move this to the Recycle Bin. That happens with very long paths, names ending in a dot or space, and files that are open in a program.".to_string()
+        })
+    })
+    .await
 }
 
 fn op_delete(paths: Vec<String>) -> Res<()> {
-    for p in &paths {
-        remove_any(Path::new(p)).map_err(friendly)?;
+    let fails = forcedel::delete(&paths);
+    match fails.first() {
+        None => Ok(()),
+        Some(f) => Err(format!("Couldn't delete “{}”: {}{}", f.path, f.reason, if fails.len() > 1 { format!(" (and {} more)", fails.len() - 1) } else { String::new() })),
     }
-    Ok(())
+}
+
+/// Deletes permanently, as far as Windows allows (long paths, odd names, read-only), and lists what stayed.
+#[tauri::command]
+async fn delete_force(paths: Vec<String>) -> Res<Vec<forcedel::Failure>> {
+    blocking(move || Ok(forcedel::delete(&paths))).await
 }
 
 fn op_copy(paths: Vec<String>, dest: String) -> Res<Vec<String>> {
@@ -1888,6 +1902,7 @@ fn main() {
             net_map,
             net_unmap,
             grep_search,
+            delete_force,
             robojobs_list,
             robojobs_save,
             robojobs_delete,

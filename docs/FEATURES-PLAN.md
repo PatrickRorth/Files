@@ -138,7 +138,7 @@ Total: roughly 40–45 hours.
 - [x] 6. Saved Robocopy jobs and schedules
 - [x] 7. Network: servers and shares
 - [x] 8. Search inside files
-- [ ] 9. Delete the undeletable
+- [x] 9. Delete the undeletable
 - [ ] 10. Terminal as administrator / as an identity
 - [ ] 11. Attributes and dates for many files
 - [ ] 12. Workspaces
@@ -227,3 +227,12 @@ Total: roughly 40–45 hours.
   Word XML, 301 streamed hits, scripts filter, cancel) and in the real app on 20 001 files: results while
   searching, 221 hits in 7.5 s cold / 0.4 s warm, scripts filter 120, Stop at 3 854 files, a .docx with æøå.
   Next: feature 9 (delete the undeletable).
+- 2026-12-07: feature 9 done (`src/forcedel.rs`, `forceDelete` in `ui/index.html`). Permanent delete now uses
+  `\\?\` paths (no 260-character limit; names ending in a dot or space), clears read-only, removes links without
+  following them, retries "folder not empty" briefly, and returns what stayed (`delete_force`); the identity
+  helper's delete uses the same code. Names ending in a dot or space now show in listings (verbatim stat
+  fallback). When the Recycle Bin refuses items, Files says why and offers to delete them permanently. Items
+  that stay are listed with the reason, "Who is using this?" for locked files and Try again. Tested: unit test
+  with all cases, and in the real app on a folder with a 475-character path, a read-only system file, `dot.`,
+  `space ` and a file locked by PowerShell (Who is using this? found it; Try again deleted it once closed).
+  Next: feature 10 (terminal as administrator / as an identity).

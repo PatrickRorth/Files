@@ -133,7 +133,7 @@ Total: roughly 40–45 hours.
 - [x] 1. Files replaces File Explorer
 - [x] 2. Copy queue and conflicts
 - [x] 3. Undo (Ctrl+Z)
-- [ ] 4. Quick look (Space)
+- [x] 4. Quick look (Space)
 - [ ] 5. ZIP as a folder
 - [ ] 6. Saved Robocopy jobs and schedules
 - [ ] 7. Network: servers and shares
@@ -176,3 +176,12 @@ Total: roughly 40–45 hours.
   it checks the items are still there with the same size and date, otherwise it refuses. Permanent deletes say they
   can't be undone. Saved-identity tabs and Robocopy runs aren't recorded. Tested in the real app: each type undone
   and redone, copy with Replace, a file changed from outside (refused), permanent delete. Next: feature 4 (Quick look).
+- 2026-12-07: feature 4 done ("Quick look" section in `ui/index.html`, no Rust changes). Space opens a large
+  preview over the window: images (wheel zooms around the pointer, click zooms in, drag pans, double-click fits),
+  PDF (WebView2's viewer), text and code (first 64 KB), video and audio (autoplay), folders and drives (contents,
+  size via `folder_size`), other files (big icon/thumbnail). Arrow keys and the side buttons move through the
+  folder's items with the selection following; neighbour images are preloaded; Enter or "Open" opens; Space, Esc or
+  a click outside closes. Also in the palette. Tested in the real app on a folder with a subfolder, two images, code,
+  Markdown and a PDF. Known: after clicking inside a PDF, keys go to the PDF viewer, so use the close button.
+  Also fixed today: details-view columns now fit split panes, and each pane keeps its own view.
+  Next: feature 5 (ZIP as a folder).

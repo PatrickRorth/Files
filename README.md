@@ -80,6 +80,7 @@ How they are built, and the progress log, is in [docs/TOOLS-PLAN.md](docs/TOOLS-
 | Ctrl+D | Duplicate |
 | Ctrl+Z / Ctrl+Y | Undo / redo the last 50 renames, moves, copies, new items and Recycle Bin moves |
 | F2 | Rename |
+| Space | Quick look: a large preview (images zoom with the wheel), arrows for the next item, Space or Esc closes |
 | Del / Shift+Del | Recycle Bin / delete permanently |
 | Ctrl+Shift+N | New folder |
 | Ctrl+H | Show or hide hidden items |

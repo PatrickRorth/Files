@@ -797,7 +797,12 @@ const PLACE_ICON = {home:'home', desktop:'monitor', documents:'doc', downloads:'
 const lc = p => WIN ? p.toLowerCase() : p;
 const samePath = (a, b) => lc(String(a).replace(/[\\/]+$/, '')) === lc(String(b).replace(/[\\/]+$/, ''));
 function isRoot(p){ return WIN ? /^[A-Za-z]:\\?$/.test(p) || /^\\\\[^\\]+\\[^\\]+\\?$/.test(p) : p === '/'; }
+const isServer = p => /^\\\\[^\\?.][^\\]*\\?$/.test(p || '');
+const isShare = p => /^\\\\[^\\?.][^\\]*\\[^\\]+\\?$/.test(p || '');
+const serverOf = p => { const m = /^(\\\\[^\\?.][^\\]*)/.exec(p || ''); return m ? m[1] : ''; };
 function parentOf(p){
+  if (isServer(p)) return null;
+  if (isShare(p)) return serverOf(p);
   if (isRoot(p)) return null;
   const s = p.replace(/[\\/]+$/, '');
   const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
@@ -809,7 +814,7 @@ function parentOf(p){
   return par;
 }
 const join = (d, n) => d.endsWith(SEP) ? d + n : d + SEP + n;
-function baseName(p){ if (isRoot(p)) return p; const s = p.replace(/[\\/]+$/, ''); return s.slice(Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')) + 1); }
+function baseName(p){ if (isShare(p) || isServer(p)) return p.replace(/\\+$/, '').split('\\').pop(); if (isRoot(p)) return p; const s = p.replace(/[\\/]+$/, ''); return s.slice(Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')) + 1); }
 function chain(p){ const out = []; let cur = p; while (cur){ out.unshift(cur); cur = parentOf(cur); } return out; }
 const isInside = (child, parent) => { const p = lc(parent.endsWith(SEP) ? parent : parent + SEP); return lc(child).startsWith(p); };
 const driveOf = p => WIN ? (p.match(/^[A-Za-z]:/) || [''])[0].toUpperCase() : '/';
@@ -824,7 +829,7 @@ function normalizeTyped(v){
 const S = {view:'grid', sort:{k:'name', d:1}, preview:innerWidth > 1080, hidden:false, tabs:[], tab:0,
   sel:new Set(), anchor:null, focus:null, renaming:null, clip:null, places:[], drives:[], pins:[], stars:{}, tags:{}, recent:[],
   raw:[], loading:false, error:null, limit:1500, cache:new Map(), sizes:new Map(), busy:null, typeBuf:'', typeT:0,
-  expanded:new Set(), tree:new Map(), treeLoading:new Set(), watching:undefined, ids:[], me:''};
+  servers:[], expanded:new Set(), tree:new Map(), treeLoading:new Set(), watching:undefined, ids:[], me:''};
 // Each pane keeps its own view (icons, details, columns); new panes start with the one chosen last.
 const newTab = (loc = PC, id = '', view = S.view) => ({loc, hist:[loc], i:0, q:'', id, view});
 // A tab holds one or two panes (split view). T() is the pane that has focus; everything that
@@ -928,7 +933,7 @@ function applySettings(){
 function persist(){
   try {
     localStorage.setItem(KEY, JSON.stringify({settings:SET, view:S.view, sort:S.sort, preview:S.preview, hidden:S.hidden, pins:S.pins,
-      stars:S.stars, tags:S.tags, recent:S.recent.slice(0, 30), tabs:S.tabs.map(t => t.panes[0].loc), tabIds:S.tabs.map(t => t.panes[0].id || ''), tabViews:S.tabs.map(t => t.panes[0].view || S.view), tabSplits:S.tabs.map(t => t.split && t.panes[1] ? {split:t.split, ratio:t.ratio, active:t.active, loc:t.panes[1].loc, id:t.panes[1].id || '', view:t.panes[1].view || S.view} : null), tab:S.tab, expanded:[...S.expanded].slice(0, 200)}));
+      stars:S.stars, tags:S.tags, recent:S.recent.slice(0, 30), servers:S.servers, tabs:S.tabs.map(t => t.panes[0].loc), tabIds:S.tabs.map(t => t.panes[0].id || ''), tabViews:S.tabs.map(t => t.panes[0].view || S.view), tabSplits:S.tabs.map(t => t.split && t.panes[1] ? {split:t.split, ratio:t.ratio, active:t.active, loc:t.panes[1].loc, id:t.panes[1].id || '', view:t.panes[1].view || S.view} : null), tab:S.tab, expanded:[...S.expanded].slice(0, 200)}));
   } catch {}
 }
 function restore(){
@@ -941,7 +946,7 @@ function restore(){
     if (d.sort && d.sort.k) S.sort = d.sort;
     if (typeof d.preview === 'boolean') S.preview = d.preview;
     S.expanded = new Set(Array.isArray(d.expanded) ? d.expanded : []);
-    S.hidden = !!d.hidden; S.pins = d.pins || []; S.stars = d.stars || {}; S.tags = d.tags || {}; S.recent = d.recent || [];
+    S.hidden = !!d.hidden; S.pins = d.pins || []; S.stars = d.stars || {}; S.tags = d.tags || {}; S.recent = d.recent || []; S.servers = Array.isArray(d.servers) ? d.servers.filter(x => typeof x === 'string') : [];
     if (Array.isArray(d.tabs) && d.tabs.length){ S.tabs = d.tabs.filter(l => typeof l === 'string').map((l, i) => {
       const t = mkTab(l, (Array.isArray(d.tabIds) && typeof d.tabIds[i] === 'string') ? d.tabIds[i] : '');
       const okView = v => ['grid','list','columns'].includes(v);
@@ -991,10 +996,10 @@ function hl(name, q){
   for (let i = 0; i < name.length; i++){ if (marks[i] && !open){ out += '<mark>'; open = true; } if (!marks[i] && open){ out += '</mark>'; open = false; } out += esc(name[i]); }
   return out + (open ? '</mark>' : '');
 }
-const driveName = d => WIN ? `${d.label} (${d.letter}:)` : d.label;
+const driveName = d => !WIN ? d.label : d.remote ? `${baseName(d.remote)} (${serverOf(d.remote)}) (${d.letter}:)` : `${d.label} (${d.letter}:)`;
 function displayName(p){
   if (!isPath(p)) return locName(p);
-  if (isRoot(p)){ const d = S.drives.find(x => samePath(x.path, p)); return d ? driveName(d) : p; }
+  if (isRoot(p) && !isShare(p)){ const d = S.drives.find(x => samePath(x.path, p)); return d ? driveName(d) : p; }
   return baseName(p);
 }
 function locName(loc){
@@ -1301,6 +1306,8 @@ function renderSide(){
         ${pins.map(p => row(p, baseName(p) || p, ic('pin'), {tree:true})).join('')}
       </div>
       <div class="sgroup"><div class="slabel">This PC</div>${row(PC, 'This PC', ic('pc'), {drop:false})}${drives}</div>
+      ${group('network', 'Network', () => S.servers.map(x => row(x, x.slice(2), ic('pc'))).join('') +
+        `<button class="sitem" data-act="connect-server" style="padding-left:4px" title="Type \\\\server to see its shares"><span class="tw none"></span>${ic('plus')}<span class="lb">Connect to a server…</span></button>`)}
       ${SET.showLibrary ? group('library', 'Library', () =>
         row(RECENT, 'Recent folders', ic('clock'), {drop:false}) +
         row(STARRED, 'Starred', ic('star'), {extra:starCount ? `<span class="cnt">${starCount}</span>` : ''}) +
@@ -1626,6 +1633,8 @@ function renderStatus(){
 function track(loc){
   if (!isPath(loc)) return;
   S.recent = [loc, ...S.recent.filter(p => !samePath(p, loc))].slice(0, 30);
+  const srv = serverOf(loc);
+  if (srv && !S.servers.some(x => samePath(x, srv))){ S.servers = [...S.servers, srv].slice(-30); renderSide(); }
 }
 function go(loc, opt = {}){
   const t = T();
@@ -1668,7 +1677,8 @@ function renderSel(){
   renderPreview(); renderStatus();
 }
 function selected(){ return [...S.sel].map(k => BY.get(k)).filter(Boolean); }
-function curFolder(){ const t = T(); return isPath(t.loc) && !t.q ? t.loc : null; }
+// A server (\\nas) lists shares, not files: nothing can be created or pasted there.
+function curFolder(){ const t = T(); return isPath(t.loc) && !t.q && !isServer(t.loc) ? t.loc : null; }
 function err(e){ toast(String((e && e.message) || e), true); }
 async function busy(msg, fn){
   S.busy = msg; renderNotice();
@@ -2065,7 +2075,7 @@ function buildItemMenu(es, sh){
   if (es.some(e => inZip(e.path))) return buildZipItemMenu(es);
   const one = es.length === 1 ? es[0] : null;
   const g = classify(sh);
-  const fixed = es.some(e => e.drive || e.place) && T().loc === PC;
+  const fixed = (es.some(e => e.drive || e.place) && T().loc === PC) || es.some(e => isShare(e.path));
   const items = [];
   // Open
   if (one){
@@ -2077,8 +2087,10 @@ function buildItemMenu(es, sh){
     g.open.forEach(s => { const it = shellItem(s, iconFor(s.label, 'open')); if (it) items.push(it); });
     if (one.dir && isPath(one.path)) items.push({label:otherPane() ? 'Open in other pane' : 'Open in split view', icon:'columns', run:() => openInOther(one.path)});
     if (one.dir) items.push({label:'Open in new tab', icon:'tab', run:() => newTabAt(one.path)}, {label:'Open in Terminal', icon:'terminal', run:() => openTerminal(one.path)});
+    if (one.dir && isShare(one.path)) items.push({label:'Map as drive letter…', icon:'drive', run:() => mapDrive(one.path)});
+    if (one.drive && one.drive.remote) items.push({label:`Disconnect ${one.drive.letter}:`, icon:'x', run:() => unmapDrive(one.drive)});
     if (!one.drive) items.push({label:'Show in File Explorer', icon:'folder', run:() => showInExplorer(one.path)});
-    if (!curFolder() && parentOf(one.path) && !one.drive && !one.place) items.push({label:'Open file location', icon:'folder', run:() => go(parentOf(one.path), {select:one.path})});
+    if (!curFolder() && parentOf(one.path) && !one.drive && !one.place && !isShare(one.path)) items.push({label:'Open file location', icon:'folder', run:() => go(parentOf(one.path), {select:one.path})});
     g.device.forEach(s => { const it = shellItem(s, iconFor(s.label, 'drive')); if (it) items.push(it); });
   } else g.open.forEach(s => { const it = shellItem(s, iconFor(s.label, 'open')); if (it) items.push(it); });
   if (curFolder() && es.every(e => !e.dir && ARCH_RE.test(e.name))){
@@ -3140,6 +3152,50 @@ function openRobocopy(ctx = {}){
   ($w('#rbDest').value ? $w('#rbGo') : $w('#rbDest')).focus();
 }
 
+/* ---------- Network: map a share to a drive letter ---------- */
+function openAsIdentity(loc, id){
+  if (!identOf(id)) return;
+  S.tabs.push(mkTab(loc, id)); S.tab = S.tabs.length - 1; track(loc); persist(); refresh();
+}
+async function mapDrive(remote = ''){
+  let letters = [];
+  try { letters = await invoke('net_free_letters'); } catch (e){ return err(e); }
+  if (!letters.length) return toast('All drive letters are in use.', true);
+  const id = curId();
+  const w = toolWindow('Map network drive', 'drive', `
+    <label class="tfield"><span>Share</span><input id="mdRemote" spellcheck="false" autocomplete="off" placeholder="\\\\server\\share"></label>
+    <div class="igrid">
+      <label class="tfield"><span>Drive letter</span><select id="mdLetter">${letters.map(l => `<option>${l}</option>`).join('')}</select></label>
+      <label class="tfield"><span>Connect as</span><select id="mdId"><option value="">You (${esc(S.me || 'this account')})</option>${S.ids.map(x => `<option value="${esc(x.id)}"${x.id === id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+    </div>
+    <div class="iopts"><label><input type="checkbox" id="mdRemember" checked>Reconnect when I sign in</label></div>
+    <div class="trow"><button class="btn primary" id="mdGo">Map drive</button><span class="thint" id="mdState"></span></div>`);
+  const $w = q => w.querySelector(q);
+  $w('#mdRemote').value = remote;
+  const go2 = async () => {
+    const r = normalizeTyped($w('#mdRemote').value).replace(/\\+$/, '');
+    if (!isShare(r)){ $w('#mdState').textContent = 'Type a share like \\\\server\\share.'; return; }
+    const letter = $w('#mdLetter').value;
+    $w('#mdGo').disabled = true; $w('#mdState').textContent = 'Connecting…';
+    try {
+      await invoke('net_map', {letter, remote:r, identity:$w('#mdId').value || null, remember:$w('#mdRemember').checked});
+      closeModal(); await loadDrives(); renderSide(); toast(`${r} is now ${letter}`);
+      go(letter + '\\');
+    } catch (e){ $w('#mdState').textContent = String(e); $w('#mdGo').disabled = false; }
+  };
+  $w('#mdGo').onclick = go2;
+  w.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName !== 'SELECT'){ e.preventDefault(); go2(); } });
+  ($w('#mdRemote').value ? $w('#mdGo') : $w('#mdRemote')).focus();
+}
+async function unmapDrive(d){
+  try {
+    await invoke('net_unmap', {letter:d.letter + ':'});
+    if (driveOf(T().loc) === d.letter.toUpperCase() + ':') go(PC);
+    await loadDrives(); renderSide(); if (T().loc === PC) refresh({keep:true});
+    toast(`Disconnected ${d.letter}: (${d.remote})`);
+  } catch (e){ err(e); }
+}
+
 /* ---------- Saved Robocopy jobs ---------- */
 // Saved in %LOCALAPPDATA%\Files\robocopy-jobs.json by Rust. Schedules are Task Scheduler tasks in its
 // "Files" folder that start `files.exe --robocopy-job <id>` without a window.
@@ -3654,6 +3710,7 @@ async function goTyped(v){
 /* ---------- Dispatcher ---------- */
 function act(name, arg, el){
   switch (name){
+    case 'connect-server': editPath(); { const i = $('#pathIn'); if (i){ i.value = '\\\\'; i.setSelectionRange(2, 2); } } break;
     case 'view': T().view = S.view = arg; persist(); render(); break;
     case 'preview': S.preview = !S.preview; persist(); render(); break;
     case 'hidden': S.hidden = !S.hidden; S.tree.clear(); persist(); render(); toast(S.hidden ? 'Showing hidden items' : 'Hidden items are hidden'); break;
@@ -3757,7 +3814,12 @@ $('#side').addEventListener('contextmenu', e => {
   const s = e.target.closest('.sitem'); if (!s) return;
   const loc = s.dataset.loc; if (!isPath(loc)) return;
   const pinned = S.pins.some(p => samePath(p, loc)), place = S.places.some(p => samePath(p.path, loc));
-  showMenu(e.clientX, e.clientY, [{label:'Open', icon:'open', run:() => go(loc)}, {label:'Open in new tab', icon:'tab', run:() => newTabAt(loc)}, {label:'Open in Terminal', icon:'terminal', run:() => openTerminal(loc)}, {label:'Copy path', icon:'link', run:() => copyText(loc, 'Path copied')},
+  if (isServer(loc)) return showMenu(e.clientX, e.clientY, tidy([{label:'Open', icon:'open', run:() => go(loc)}, {label:'Open in new tab', icon:'tab', run:() => newTabAt(loc)},
+    ...(S.ids.length ? [{label:'Open as', icon:'lock', children:S.ids.map(x => ({label:x.name, icon:'lock', run:() => openAsIdentity(loc, x.id)}))}] : []),
+    {label:'Copy path', icon:'link', run:() => copyText(loc, 'Path copied')}, '-',
+    {label:'Remove from Network', icon:'x', run:() => { S.servers = S.servers.filter(x => !samePath(x, loc)); persist(); renderSide(); }}]));
+  const nd = S.drives.find(d => d.remote && samePath(d.path, loc));
+  showMenu(e.clientX, e.clientY, [...(nd ? [{label:`Disconnect ${nd.letter}:`, icon:'x', run:() => unmapDrive(nd)}, '-'] : []),{label:'Open', icon:'open', run:() => go(loc)}, {label:'Open in new tab', icon:'tab', run:() => newTabAt(loc)}, {label:'Open in Terminal', icon:'terminal', run:() => openTerminal(loc)}, {label:'Copy path', icon:'link', run:() => copyText(loc, 'Path copied')},
     ...(place || isRoot(loc) ? [] : ['-', {label:pinned ? 'Remove from Favorites' : 'Add to Favorites', icon:'pin', run:() => pinToggle(loc)}])]);
 });
 

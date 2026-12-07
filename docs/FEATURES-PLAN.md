@@ -136,7 +136,7 @@ Total: roughly 40–45 hours.
 - [x] 4. Quick look (Space)
 - [x] 5. ZIP as a folder
 - [x] 6. Saved Robocopy jobs and schedules
-- [ ] 7. Network: servers and shares
+- [x] 7. Network: servers and shares
 - [ ] 8. Search inside files
 - [ ] 9. Delete the undeletable
 - [ ] 10. Terminal as administrator / as an identity
@@ -207,3 +207,13 @@ Total: roughly 40–45 hours.
   and the task fires on time. The test session's sandbox hid the jobs file from the task, so a full scheduled
   copy is still to be seen with a normally started Files. A failed scheduled run writes its reason into its log.
   Next: feature 7 (network: servers and shares).
+- 2026-12-07: feature 7 done (`src/network.rs`, "Network" helpers in `ui/index.html`). Typing `\\server` lists
+  its disk shares as folders (NetShareEnum; admin shares like C$ count as hidden items), also in a tab with a
+  saved identity because listing goes through the same `list_dir` op. Up from `\\server\share` goes to
+  `\\server`; crumbs read "server > share > …"; shares can't be cut, renamed or deleted, and nothing can be
+  created at `\\server`. Sidebar "Network" lists servers you've opened plus "Connect to a server…"; right-click
+  a server: open, new tab, Open as <identity>, remove. Right-click a share: Map as drive letter… (free letter,
+  as you or an identity, reconnect at sign-in). Mapped drives show as "share (\\server) (Z:)" and have
+  Disconnect. Tested in the real app with \\localhost: listing, browsing C$, Up, mapping Z: and disconnecting.
+  Not tested here: an identity (none saved on this PC) and a real NAS.
+  Next: feature 8 (search inside files).

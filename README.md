@@ -43,6 +43,12 @@ Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the 
 it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
 their window.
 
+## Network
+
+Type `\\server` in the address bar to see its shares as folders; servers you've opened stay in the sidebar under
+Network. Right-click a share to map it as a drive letter (as you or as a saved identity, optionally reconnecting
+at sign-in); right-click a mapped drive to disconnect it.
+
 ## Saved Robocopy jobs
 
 In the Robocopy window, give the copy a name and click Save as job. Tools → Robocopy jobs lists them: run one

@@ -7,6 +7,7 @@ mod broker;
 mod default_fm;
 mod queue;
 mod identity;
+mod network;
 mod shell;
 mod tools;
 
@@ -45,6 +46,8 @@ struct Drive {
     kind: String,
     total: u64,
     free: u64,
+    /// \\server\share for a mapped network drive.
+    remote: String,
 }
 
 #[derive(Serialize)]
@@ -288,6 +291,10 @@ fn name_of(p: &Path) -> Res<String> {
 /* ---------- listing ---------- */
 
 fn op_list_dir(path: &str) -> Res<Vec<Entry>> {
+    // \\server lists its shares as folders.
+    if let Some(server) = network::server_of(path) {
+        return Ok(network::shares(server)?.into_iter().map(|sh| share_entry(server, sh)).collect());
+    }
     let rd = match fs::read_dir(path) {
         Ok(rd) => rd,
         // A ZIP file, or a folder inside one, lists like a folder.
@@ -300,6 +307,21 @@ fn op_list_dir(path: &str) -> Res<Vec<Entry>> {
         },
     };
     Ok(rd.flatten().filter_map(|e| make_entry(&e.path())).collect())
+}
+
+fn share_entry(server: &str, sh: network::Share) -> Entry {
+    Entry {
+        path: format!("\\\\{server}\\{}", sh.name),
+        name: sh.name,
+        dir: true,
+        size: 0,
+        modified: 0.0,
+        created: 0.0,
+        hidden: sh.special,
+        system: false,
+        readonly: false,
+        link: false,
+    }
 }
 
 /// An entry inside a ZIP, shown at `<folder path><its name>`.
@@ -323,6 +345,10 @@ fn op_stat_many(paths: &[String]) -> Vec<Entry> {
     paths
         .iter()
         .filter_map(|p| {
+            if let Some(server) = network::server_of(p) {
+                let name = server.to_string();
+                return Some(Entry { path: format!("\\\\{name}"), name, dir: true, size: 0, modified: 0.0, created: 0.0, hidden: false, system: false, readonly: true, link: false });
+            }
             make_entry(Path::new(p)).or_else(|| {
                 let (zip, inner) = archive::split(p)?;
                 let it = archive::stat(&zip, &inner)?;
@@ -443,7 +469,8 @@ fn list_drives() -> Vec<Drive> {
         } else {
             (0, 0)
         };
-        out.push(Drive { path: root, letter, label, kind: kind.into(), total, free });
+        let remote = if kind == "network" { network::remote_of(&format!("{letter}:")).unwrap_or_default() } else { String::new() };
+        out.push(Drive { path: root, letter, label, kind: kind.into(), total, free, remote });
     }
     out
 }
@@ -457,7 +484,36 @@ fn list_drives() -> Vec<Drive> {
         kind: "fixed".into(),
         total: fs2::total_space("/").unwrap_or(0),
         free: fs2::available_space("/").unwrap_or(0),
+        remote: String::new(),
     }]
+}
+
+/// Free drive letters for mapping a share (Z: first).
+#[tauri::command]
+fn net_free_letters() -> Vec<String> {
+    network::free_letters()
+}
+
+/// Maps `remote` (\\server\share) to `letter`, as you or as a saved identity.
+#[tauri::command]
+async fn net_map(letter: String, remote: String, identity: Option<String>, remember: bool) -> Res<()> {
+    blocking(move || {
+        let user = match identity.filter(|i| !i.is_empty()) {
+            Some(id) => {
+                let who = identity::find(&id).ok_or("That identity was removed.")?;
+                let (_, password) = identity::vault::read(&identity::target(&id))?;
+                Some((who.qualified(), password))
+            }
+            None => None,
+        };
+        network::map_drive(&letter, &remote, user, remember)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn net_unmap(letter: String) -> Res<()> {
+    blocking(move || network::unmap_drive(&letter)).await
 }
 
 #[tauri::command]
@@ -1804,6 +1860,9 @@ fn main() {
             tool_acl,
             tool_robocopy_plan,
             tool_robocopy,
+            net_free_letters,
+            net_map,
+            net_unmap,
             robojobs_list,
             robojobs_save,
             robojobs_delete,

@@ -1246,7 +1246,11 @@ async function refresh(opt = {}){
   raw.forEach(e => { if (!e.key) e.key = e.path; });
   const sig = loc + '\n' + raw.map(e => e.key + '|' + e.size + '|' + e.modified + '|' + (e.hidden ? 1 : 0)).join('\n');
   const gitAfter = () => { if (T().loc === loc){ renderMain(); renderToolbar(); } };
-  if (!err && !q) gitLoad(loc, gitAfter);
+  if (!err && !q){
+    gitLoad(loc, gitAfter);
+    // Column view also shows the folders above, so their badges need refreshing too.
+    if (VIEW() === 'columns') chain(loc).slice(0, -1).forEach(p => gitLoad(p, gitAfter));
+  }
   if (opt.quiet && opt.keep && !err && sig === S.rawSig){ S.loading = false; renderStatus(); renderNotice(); return; }
   S.rawSig = sig;
   if (isPath(loc) && !q && !err && S.tree.has(lc(loc))) S.tree.set(lc(loc), treeSort(raw.filter(e => e.dir && visibleEntry(e))));
@@ -1485,8 +1489,10 @@ const GIT = new Map();
 const GIT_NAME = {C:'Conflict', M:'Changed', A:'Added', U:'New (not in Git yet)', I:'Ignored by Git'};
 const gitOf = e => { if (e.trashId || e.drive) return ''; const g = GIT.get(lc(parentOf(e.path) || '')); return g ? (g.all || g.items[e.name.toLowerCase()] || '') : ''; };
 const gitBadge = e => { const c = gitOf(e); return c && c !== 'I' ? `<span class="gbadge g-${c}" title="Git: ${GIT_NAME[c]}${e.dir ? ' (inside this folder)' : ''}">${c === 'C' ? '!' : c}</span>` : ''; };
+const GIT_TRIED = new Set();
 async function gitLoad(loc, after){
   if (!isPath(loc) || curId() || isServer(loc) || inZip(loc)) return;
+  GIT_TRIED.add(lc(loc));
   let st = null;
   try { st = await invoke('git_status', {path:loc}); } catch {}
   const k = lc(loc), old = GIT.get(k);
@@ -1541,6 +1547,7 @@ function renderColumns(){
   if (missing.length){
     Promise.all(missing.map(p => invoke('list_dir', {path:p}).then(r => { r.forEach(e => e.key = e.path); S.cache.set(lc(p), r); }).catch(() => S.cache.set(lc(p), [])))).then(() => { if (VIEW() === 'columns') renderMain(); });
   }
+  path.slice(0, -1).filter(p => !GIT_TRIED.has(lc(p))).forEach(p => gitLoad(p, () => { if (VIEW() === 'columns') renderMain(); }));
   const cols = path.map((folder, i) => {
     const next = path[i + 1];
     const items = i === path.length - 1 ? ITEMS : sortItems((S.cache.get(lc(folder)) || []).filter(visibleEntry).map(e => (e.key = e.key || e.path, e)));

@@ -274,3 +274,6 @@ Total: roughly 40–45 hours.
   and adding a new one updated the badges and the count (4 → 6) within 2.5 s; after a commit in a terminal and
   returning to Files all badges cleared and the chip showed just "main".
   All 13 features are done.
+- 2026-12-07: Git badges in column view: the folders above the open one now load their Git status too (once when
+  shown, and on every refresh in column view). Tested: GitRepo column showed docs/src M, changed.txt M, new.txt U,
+  staged.txt A, ignored faded; the src column showed main.rs M and a new file U.

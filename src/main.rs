@@ -576,6 +576,101 @@ fn op_move(paths: Vec<String>, dest: String) -> Res<Vec<String>> {
     }
 }
 
+/* ---------- undo ---------- */
+
+/// Moves items back where they came from (undo of a move, and redo). Each pair is (where it is now, where it goes).
+fn op_move_back(pairs: &[(String, String)]) -> Res<()> {
+    for (now, to) in pairs {
+        let (s, t) = (PathBuf::from(now), PathBuf::from(to));
+        if !s.exists() {
+            return Err(format!("“{}” is no longer there.", s.display()));
+        }
+        if t.exists() {
+            return Err(format!("There is already an item at {}.", t.display()));
+        }
+        if let Some(p) = t.parent() {
+            fs::create_dir_all(p).map_err(friendly)?;
+        }
+        match fs::rename(&s, &t) {
+            Ok(()) => {}
+            Err(e) if e.raw_os_error() == Some(17) || e.kind() == io::ErrorKind::CrossesDevices => {
+                copy_rec(&s, &t).map_err(friendly)?;
+                remove_any(&s).map_err(friendly)?;
+            }
+            Err(e) => return Err(friendly(e)),
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn move_back(pairs: Vec<(String, String)>) -> Res<()> {
+    blocking(move || op_move_back(&pairs)).await
+}
+
+/// Restores items from the Recycle Bin by their original path: for each path, the newest item deleted after
+/// `since` (ms). Returns the paths it couldn't find there.
+#[tauri::command]
+async fn trash_restore_paths(paths: Vec<String>, since: f64, exclude: Option<Vec<String>>) -> Res<Vec<String>> {
+    let exclude = exclude.unwrap_or_default();
+    #[cfg(windows)]
+    {
+        blocking(move || {
+            let all = trash::os_limited::list().map_err(|e| e.to_string())?;
+            let mut pick = Vec::new();
+            let mut missing = Vec::new();
+            for p in &paths {
+                let best = all
+                    .iter()
+                    .filter(|it| !exclude.contains(&Path::new(&it.id).to_string_lossy().into_owned()))
+                    .filter(|it| it.time_deleted as f64 * 1000.0 >= since - 5000.0 && same_path(&it.original_parent.join(&it.name), Path::new(p)))
+                    .max_by_key(|it| it.time_deleted);
+                match best {
+                    Some(it) if !pick.iter().any(|x: &trash::TrashItem| x.id == it.id) => pick.push(it.clone()),
+                    _ => missing.push(p.clone()),
+                }
+            }
+            for p in &paths {
+                if Path::new(p).exists() && !missing.contains(p) {
+                    return Err(format!("There is already an item at {p}."));
+                }
+            }
+            if !pick.is_empty() {
+                trash::os_limited::restore_all(pick).map_err(|e| format!("Couldn't restore: {e}"))?;
+            }
+            Ok(missing)
+        })
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (since, exclude);
+        Ok(paths)
+    }
+}
+
+/// Moves items to the Recycle Bin and returns the Recycle Bin ids they got, so undo can restore exactly those.
+#[tauri::command]
+async fn trash_items_ids(paths: Vec<String>) -> Res<Vec<String>> {
+    blocking(move || {
+        #[cfg(windows)]
+        let before: std::collections::HashSet<_> = trash::os_limited::list().map_err(|e| e.to_string())?.into_iter().map(|it| it.id).collect();
+        trash::delete_all(&paths).map_err(|e| format!("Couldn't move to the Recycle Bin: {e}"))?;
+        #[cfg(windows)]
+        {
+            Ok(trash::os_limited::list()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|it| !before.contains(&it.id) && paths.iter().any(|p| same_path(&it.original_parent.join(&it.name), Path::new(p))))
+                .map(|it| Path::new(&it.id).to_string_lossy().into_owned())
+                .collect())
+        }
+        #[cfg(not(windows))]
+        Ok(Vec::new())
+    })
+    .await
+}
+
 /* ---------- inspecting ---------- */
 
 fn op_read_text(path: String) -> Res<Option<String>> {
@@ -1580,6 +1675,9 @@ fn main() {
             search,
             trash_list,
             trash_restore,
+            trash_restore_paths,
+            trash_items_ids,
+            move_back,
             trash_purge,
             open_copy,
             identity_list,

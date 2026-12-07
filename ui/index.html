@@ -1641,6 +1641,7 @@ async function newFolder(){
   const p = curFolder(); if (!p) return;
   try {
     const np = await invoke('create_folder', {parent:p, name:'New folder'});
+    recordCreate(np);
     await refresh({keep:true});
     S.sel = new Set([np]); S.focus = np; S.renaming = np; render();
   } catch (e){ err(e); }
@@ -1649,6 +1650,7 @@ async function newFile(){
   const p = curFolder(); if (!p) return;
   try {
     const np = await invoke('create_file', {parent:p, name:'New Text Document.txt'});
+    recordCreate(np);
     await refresh({keep:true});
     S.sel = new Set([np]); S.focus = np; S.renaming = np; render();
   } catch (e){ err(e); }
@@ -1669,6 +1671,7 @@ async function commitRename(){
     if (e && v && v !== e.name){
       const np = await invoke('rename_item', {path:e.path, newName:v});
       remap(e.path, np);
+      recordRenames([[e.path, np]]);
       await refresh({keep:true});
       S.sel = new Set([np]); S.focus = np; S.anchor = np;
     }
@@ -1696,6 +1699,7 @@ async function trashSel(confirmed){
   }
   try {
     await busy(`Moving ${plural(es.length, 'item')} to the Recycle Bin…`, () => invoke('trash_items', {paths:es.map(e => e.path)}));
+    recordTrash(es.map(e => e.path));
     toast(es.length === 1 ? `Moved “${es[0].name}” to the Recycle Bin` : `Moved ${es.length} items to the Recycle Bin`);
   } catch (e){ err(e); }
   S.cache.clear(); refresh({keep:true});
@@ -1710,6 +1714,7 @@ function deleteForever(){
       try {
         if (inTrash) await busy('Deleting…', () => invoke('trash_purge', {ids:es.map(e => e.trashId)}));
         else await busy(`Deleting ${plural(es.length, 'item')}…`, () => invoke('delete_items', {paths:es.map(e => e.path)}));
+        recordPermanent(es.map(e => e.path));
         toast('Deleted');
       } catch (e){ err(e); }
       S.cache.clear(); refresh({keep:true});
@@ -1774,8 +1779,8 @@ async function transfer(paths, dest, copy, toId){
     if (how === 'robocopy'){ openRobocopy({sources:paths, dest, mov:!copy}); return true; }
     // The normal way runs in the copy queue: progress, pause, stop and name conflicts show in the panel.
     try {
-      const id = await invoke('queue_add', {paths, dest, copy});
-      QMINE.set(id, {copy, dest, paths});
+      const t = Date.now(), id = await invoke('queue_add', {paths, dest, copy});
+      QMINE.set(id, {copy, dest, paths, t});
       qUpdate();
       return true;
     } catch (e){ err(e); return false; }
@@ -1798,6 +1803,7 @@ async function duplicate(){
   const dest = curFolder(); if (!es.length || !dest) return;
   try {
     const out = await busy('Duplicating…', () => invoke('copy_items', {paths:es.map(e => e.path), dest}));
+    if (!curId()) recordTransfer({copy:true, dest, results:out, started:Date.now()});
     await refresh({keep:true}); selectKeys(out);
   } catch (e){ err(e); }
 }
@@ -2457,6 +2463,7 @@ function openSizemap(ctx = {}){
     if (ev.target.closest('[data-zdel]')){
       try {
         await invoke('trash_items', {paths:[path]});
+        recordTrash([path]);
         sum = await invoke('tool_sizemap_forget', {job:scanJob, path, size:+r.dataset.size, files:+r.dataset.files, dir});
         items = items.filter(x => x.path !== path); top = top.filter(t => t.path !== path && !(dir && isInside(t.path, path)));
         toast(`Moved “${baseName(path)}” to the Recycle Bin`); draw(); S.cache.clear();
@@ -2673,6 +2680,7 @@ function openRenamer(ctx = {}){
     try {
       const out = await invoke('tool_rename_many', {pairs:rows.map(r => ({path:r.e.path, newName:r.name}))});
       rows.forEach((r, i) => remap(r.e.path, out[i]));
+      recordRenames(rows.map((r, i) => [r.e.path, out[i]]));
       closeModal(); toast(`Renamed ${plural(rows.length, 'item')}`);
       S.cache.clear(); await refresh({keep:true}); selectKeys(out);
     } catch (e){ err(e); $w('#rGo').disabled = false; }
@@ -2733,6 +2741,7 @@ function openDupes(ctx = {}){
     $w('#dDel').disabled = true;
     try {
       await invoke('trash_items', {paths});
+      recordTrash(paths);
       groups = groups.map(g => ({...g, files:g.files.filter(f => !picked.has(f.path))})).filter(g => g.files.length > 1);
       toast(`Moved ${plural(paths.length, 'copy', 'copies')} to the Recycle Bin`); picked.clear(); draw(); S.cache.clear(); refresh({keep:true, quiet:true});
     } catch (e){ err(e); draw(); }
@@ -3012,6 +3021,112 @@ function openRobocopy(ctx = {}){
   ($w('#rbDest').value ? $w('#rbGo') : $w('#rbDest')).focus();
 }
 
+/* ---------- Undo and redo (Ctrl+Z, Ctrl+Y) ---------- */
+// The last 50 changes made in this window. Each entry knows how to undo and redo itself, and which items it
+// expects to find exactly as they were right after the last step (so it refuses if something changed since).
+// Only local folders: tabs with a saved identity have no Recycle Bin, so their changes aren't recorded.
+const UNDO = [], REDO = [];
+let undoBusy = false;
+const canRecord = () => !curId();
+const uWhat = paths => paths.length === 1 ? `“${baseName(paths[0])}”` : plural(paths.length, 'item');
+async function snap(paths){
+  const out = {};
+  if (!paths.length) return out;
+  try { (await invoke('stat_many', {paths, identity:null})).forEach(x => out[x.path.toLowerCase()] = {dir:x.dir, size:x.size, modified:x.modified}); } catch {}
+  return Object.fromEntries(paths.map(p => [p, out[p.toLowerCase()] || null]));
+}
+async function stillSame(expect){
+  const paths = Object.keys(expect); if (!paths.length) return;
+  const now = await snap(paths);
+  for (const p of paths){
+    const a = expect[p], b = now[p];
+    if (!b) throw `“${baseName(p)}” is no longer where it was, so this can’t be undone.`;
+    if (a && !a.dir && (a.size !== b.size || Math.abs(a.modified - b.modified) > 1)) throw `“${baseName(p)}” has changed since, so Files won’t undo this.`;
+  }
+}
+async function record(e){
+  if (!e.local && !canRecord()) return;
+  e.expect = await snap(e.undoCheck());
+  UNDO.push(e); if (UNDO.length > 50) UNDO.shift();
+  REDO.length = 0;
+}
+async function undoRedo(redo){
+  if (undoBusy) return;
+  const from = redo ? REDO : UNDO, to = redo ? UNDO : REDO;
+  const e = from.pop();
+  if (!e) return toast(redo ? 'There’s nothing to redo.' : 'There’s nothing to undo.');
+  if (e.never) return toast(`${e.label} can’t be undone: those items were deleted permanently.`, true);
+  undoBusy = true;
+  try {
+    await stillSame(e.expect);
+    await (redo ? e.redo() : e.undo());
+    e.expect = await snap(redo ? e.undoCheck() : e.redoCheck());
+    to.push(e);
+    toast(`${redo ? 'Redone' : 'Undone'}: ${e.label}${!redo && e.note ? `. ${e.note}` : ''}`);
+  } catch (x){ err(x); }
+  undoBusy = false;
+  S.cache.clear(); refresh({keep:true, quiet:true});
+  const op = otherPane(); if (op){ op.stale = true; loadOther(); }
+}
+// pairs: [[old path, new path], …]
+function recordRenames(pairs){
+  pairs = pairs.filter(([o, n]) => o && n && o !== n); if (!pairs.length) return;
+  const run = async back => {
+    const ps = back ? pairs.map(([o, n]) => [n, o]) : pairs;
+    await invoke('tool_rename_many', {pairs:ps.map(([a, b]) => ({path:a, newName:baseName(b)}))});
+    ps.forEach(([a, b]) => remap(a, b));
+  };
+  return record({label:pairs.length === 1 ? `rename “${baseName(pairs[0][0])}” to “${baseName(pairs[0][1])}”` : `rename ${plural(pairs.length, 'item')}`,
+    undo:() => run(true), redo:() => run(false), undoCheck:() => pairs.map(p => p[1]), redoCheck:() => pairs.map(p => p[0])});
+}
+async function restoreFromBin(paths, since, exclude = []){
+  const missing = await invoke('trash_restore_paths', {paths, since, exclude});
+  if (missing.length) throw `${uWhat(missing)} ${missing.length === 1 ? 'isn’t' : 'aren’t'} in the Recycle Bin any more.`;
+}
+// Undo remembers the exact Recycle Bin entries it made (ids), so it brings back those and not an older copy.
+const binIds = paths => invoke('trash_items_ids', {paths});
+const unbin = ids => invoke('trash_restore', {ids});
+function recordCreate(path){
+  const e = {label:`create ${uWhat([path])}`, ids:[],
+    undo: async () => { e.ids = await binIds([path]); },
+    redo: () => unbin(e.ids), undoCheck:() => [path], redoCheck:() => []};
+  return record(e);
+}
+function recordTrash(paths){
+  if (!paths.length) return;
+  const e = {label:`move ${uWhat(paths)} to the Recycle Bin`, since:Date.now() - 1000, ids:null,
+    undo: () => e.ids ? unbin(e.ids) : restoreFromBin(paths, e.since),
+    redo: async () => { e.ids = await binIds(paths); },
+    undoCheck:() => [], redoCheck:() => paths};
+  return record(e);
+}
+// A finished copy or move: results[i] came from from[i] (moves), merged[i] = it went into a folder that was
+// already there (left alone), replaced = items it replaced, which went to the Recycle Bin after `started`.
+function recordTransfer({copy, dest, results, from = [], merged = [], replaced = [], started}){
+  const idx = results.map((_, i) => i).filter(i => !merged[i]);
+  if (!idx.length) return;
+  const items = idx.map(i => results[i]), origins = idx.map(i => from[i]);
+  const e = {local:true, label:`${copy ? 'copy' : 'move'} ${uWhat(items)} to ${displayName(dest)}`, ids:[], rids:null,
+    note:idx.length < results.length ? 'Folders that were merged into existing folders were left as they are.' : '',
+    undo: async () => {
+      if (copy) e.ids = await binIds(items);
+      else { await invoke('move_back', {pairs:items.map((p, i) => [p, origins[i]])}); items.forEach((p, i) => remap(p, origins[i])); }
+      if (replaced.length) await (e.rids ? unbin(e.rids) : restoreFromBin(replaced, started - 1000, e.ids));
+    },
+    redo: async () => {
+      if (replaced.length) e.rids = await binIds(replaced);
+      if (copy) await unbin(e.ids);
+      else { await invoke('move_back', {pairs:origins.map((p, i) => [p, items[i]])}); origins.forEach((p, i) => remap(p, items[i])); }
+    },
+    undoCheck:() => items, redoCheck:() => copy ? replaced : [...origins, ...replaced]};
+  return record(e);
+}
+function recordPermanent(paths){
+  if (!canRecord()) return;
+  UNDO.push({never:true, label:`Deleting ${uWhat(paths)}`}); if (UNDO.length > 50) UNDO.shift();
+  REDO.length = 0;
+}
+
 /* ---------- Copy queue: the panel, conflicts, and what happens when a job ends ---------- */
 // Jobs this window started (id -> {copy, dest, paths}); Robocopy runs show here too (QROBO: job -> state).
 const QMINE = new Map(), QROBO = new Map();
@@ -3062,6 +3177,7 @@ function renderQueue(){
 async function qFinished(j){
   const m = QMINE.get(j.id); if (!m || m.ended) return; m.ended = true;
   if (!j.copy) j.results.forEach((p, i) => j.movedFrom[i] && remap(j.movedFrom[i], p));
+  recordTransfer({copy:j.copy, dest:j.dest, results:j.results, from:j.movedFrom, merged:j.merged, replaced:j.replaced, started:m.t});
   touchOther(j.dest, j.copy ? [] : j.movedFrom);
   if (j.status === 'done' && !j.errorCount) toast(`${j.copy ? 'Copied' : 'Moved'} ${j.results.length === 1 ? '“' + baseName(j.results[0]) + '”' : plural(j.results.length, 'item')} to ${displayName(j.dest)}${j.skipped ? ` (${j.skipped} skipped)` : ''}`);
   S.cache.clear();
@@ -3117,6 +3233,8 @@ function commands(){
   const dest = curFolder();
   return [
     ...TOOLS.map(t => ({label:t.label, icon:t.icon, run:() => openTool(t.id)})),
+    {label:UNDO.length ? `Undo: ${UNDO[UNDO.length - 1].label}` : 'Undo', icon:'restore', kbd:'Ctrl+Z', run:() => undoRedo(false), ok:UNDO.length > 0},
+    {label:REDO.length ? `Redo: ${REDO[REDO.length - 1].label}` : 'Redo', icon:'restore', kbd:'Ctrl+Y', run:() => undoRedo(true), ok:REDO.length > 0},
     {label:'New folder', icon:'folderplus', kbd:'Ctrl+Shift+N', run:newFolder, ok:!!dest},
     {label:'New text document', icon:'fileplus', run:newFile, ok:!!dest},
     {label:'Icon view', icon:'grid', kbd:'Ctrl+1', run:() => act('view', 'grid')},
@@ -3524,6 +3642,8 @@ document.addEventListener('keydown', e => {
   if (k === 'F5'){ e.preventDefault(); S.cache.clear(); refresh({keep:true}); return; }
   if (menuOpen() && k === 'Escape'){ hideMenu(); return; }
   if (e.target.matches('input, textarea')) return;
+  if (ctrl && !e.shiftKey && k.toLowerCase() === 'z'){ e.preventDefault(); return undoRedo(false); }
+  if (ctrl && (k.toLowerCase() === 'y' || (e.shiftKey && k.toLowerCase() === 'z'))){ e.preventDefault(); return undoRedo(true); }
   if (ctrl && e.shiftKey && k.toLowerCase() === 's'){ e.preventDefault(); return otherPane() ? closePane(1 - S.tabs[S.tab].active) : splitPane('v'); }
   if ((k === 'F6' || (k === 'Tab' && !ctrl && !e.altKey)) && otherPane()){ e.preventDefault(); return activatePane(1 - S.tabs[S.tab].active); }
   if (k === 'F7' && otherPane()){ e.preventDefault(); return toOther(true); }

@@ -51,6 +51,10 @@ pub struct Job {
     pub results: Vec<String>,
     /// For moves: where each top-level item came from, matching `results` (for undo).
     pub moved_from: Vec<String>,
+    /// Matching `results`: the item went into a folder that was already there (undo leaves those alone).
+    pub merged: Vec<bool>,
+    /// Items that were replaced (they went to the Recycle Bin), so undo can bring them back.
+    pub replaced: Vec<String>,
     pub conflict: Option<Conflict>,
     #[serde(skip)]
     pause: bool,
@@ -125,7 +129,7 @@ impl Queue {
             s.jobs.push_back(Job {
                 id, copy, dest, sources, status: "queued".into(), total_bytes: 0, done_bytes: 0, total_files: 0, done_files: 0,
                 skipped: 0, current: String::new(), bytes_per_sec: 0, error_count: 0, errors: vec![], results: vec![], moved_from: vec![],
-                conflict: None, pause: false, cancel: false, answer: None, for_all: None, sample: (None, 0),
+                merged: vec![], replaced: vec![], conflict: None, pause: false, cancel: false, answer: None, for_all: None, sample: (None, 0),
             });
             start_worker = !s.worker;
             s.worker = true;
@@ -328,9 +332,11 @@ impl Queue {
             }
             // Copying into the folder it's already in makes "name - Copy", like File Explorer.
             let target = if same_folder { crate::unique_path(&d, &name, s.is_dir(), true) } else { d.join(&name) };
+            let merged = s.is_dir() && target.is_dir();
             match self.item(id, &s, &target, copy, true) {
                 Some(t) => self.with(id, |j| {
                     j.results.push(t.to_string_lossy().into_owned());
+                    j.merged.push(merged);
                     if !copy {
                         j.moved_from.push(src.clone());
                     }
@@ -374,6 +380,7 @@ impl Queue {
                             self.error(id, format!("{}: couldn't replace it ({e}).", target.display()));
                             return None;
                         }
+                        self.with(id, |j| j.replaced.push(target.to_string_lossy().into_owned()));
                     }
                 }
             }

@@ -132,7 +132,7 @@ Total: roughly 40–45 hours.
 
 - [x] 1. Files replaces File Explorer
 - [x] 2. Copy queue and conflicts
-- [ ] 3. Undo (Ctrl+Z)
+- [x] 3. Undo (Ctrl+Z)
 - [ ] 4. Quick look (Space)
 - [ ] 5. ZIP as a folder
 - [ ] 6. Saved Robocopy jobs and schedules
@@ -167,3 +167,12 @@ Total: roughly 40–45 hours.
   real app: 303 files / 1.47 GB copy, Replace, Keep-both-for-all, pause, stop, move, Robocopy with window closed.
   Not tested: 10 000 files (300 tested), two drives in parallel (jobs run one after another for now).
   Next: feature 3 (Undo).
+- 2026-12-07: feature 3 done (undo stack in `ui/index.html`, "Undo and redo" section). Ctrl+Z / Ctrl+Y (also
+  Ctrl+Shift+Z and the palette) undo the last 50 changes in a window: rename and Rename many (rename back via
+  `tool_rename_many`), new folder/file (to the Recycle Bin and back), Recycle Bin moves (restored), copies and
+  duplicates (copies to the Recycle Bin, replaced files brought back), moves (`move_back` in Rust). Undo uses the exact
+  Recycle Bin entries it made (`trash_items_ids`), because the bin's delete times are whole seconds. The queue now
+  reports `merged` (items that went into an existing folder, left alone by undo) and `replaced`. Before each step
+  it checks the items are still there with the same size and date, otherwise it refuses. Permanent deletes say they
+  can't be undone. Saved-identity tabs and Robocopy runs aren't recorded. Tested in the real app: each type undone
+  and redone, copy with Replace, a file changed from outside (refused), permanent delete. Next: feature 4 (Quick look).

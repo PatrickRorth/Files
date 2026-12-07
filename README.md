@@ -78,6 +78,7 @@ How they are built, and the progress log, is in [docs/TOOLS-PLAN.md](docs/TOOLS-
 | Ctrl+T / Ctrl+W / Ctrl+Tab | New tab / close tab / next tab |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
 | Ctrl+D | Duplicate |
+| Ctrl+Z / Ctrl+Y | Undo / redo the last 50 renames, moves, copies, new items and Recycle Bin moves |
 | F2 | Rename |
 | Del / Shift+Del | Recycle Bin / delete permanently |
 | Ctrl+Shift+N | New folder |

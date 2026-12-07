@@ -202,6 +202,8 @@ Total: roughly 40–45 hours.
   its log (robocopy-logs/<id>.txt unless the job has its own) and saves its result. If Windows refuses to create
   the task (some PCs only allow administrators), Files asks once via UAC; the task still runs as you. Robocopy
   logs are now Unicode (/UNILOG+ with a UTF-16 mark), so æøå show in logs. Tested in the real app: save, run,
-  edit, duplicate, delete, and the headless run with Files closed. Not yet seen: a run fired by Task Scheduler
-  itself (this PC needs the UAC click).
+  edit, duplicate, delete, and the headless run with Files closed. Task Scheduler registration (via PowerShell
+  Register-ScheduledTask: you as user, signed-in only, no password, runs on battery) works with the UAC click,
+  and the task fires on time. The test session's sandbox hid the jobs file from the task, so a full scheduled
+  copy is still to be seen with a normally started Files. A failed scheduled run writes its reason into its log.
   Next: feature 7 (network: servers and shares).

@@ -2375,6 +2375,7 @@ const TOOLS = [
   {id:'compare', label:'Compare folders', icon:'columns', open:ctx => openCompare(ctx)},
   {id:'acl', label:'Permissions', icon:'shield', open:ctx => openAcl(ctx)},
   {id:'robocopy', label:'Copy with Robocopy', icon:'terminal', open:ctx => openRobocopy(ctx)},
+  {id:'robojobs', label:'Robocopy jobs', icon:'clock', open:() => openRoboJobs()},
 ];
 let toolCleanup = null, toolDrop = null, jobSeq = Math.floor(Date.now() % 1e9);
 const toolJobs = new Map();
@@ -3000,8 +3001,9 @@ function askCopyMethod(copy, n, dest){
 }
 
 function openRobocopy(ctx = {}){
-  let sources = (ctx.sources || selected().filter(e => !e.trashId && !e.drive && !e.place).map(e => e.path)).slice();
-  const w = toolWindow('Robocopy', 'terminal', `
+  const saved = ctx.job || null;
+  let sources = (saved ? saved.options.sources : ctx.sources || selected().filter(e => !e.trashId && !e.drive && !e.place).map(e => e.path)).slice();
+  const w = toolWindow(saved ? `Robocopy job: ${saved.name}` : 'Robocopy', 'terminal', `
     <div class="tfield"><span>Copy from</span><div class="ilist" id="rbList"></div>
       <span class="trow"><button type="button" class="btn sm" id="rbSel">Use selected items</button><button type="button" class="btn sm" id="rbAddDir">Add a folder…</button><button type="button" class="btn sm" id="rbClr">Clear</button><span class="thint">or drop files and folders here</span></span></div>
     <label class="tfield"><span>Copy to</span><span class="trow"><input id="rbDest" spellcheck="false" autocomplete="off" placeholder="The destination folder"><button type="button" class="btn" id="rbBrowse">Browse…</button></span></label>
@@ -3024,11 +3026,21 @@ function openRobocopy(ctx = {}){
     </div>
     <div class="tfield"><span>Command</span><pre class="rbcmd" id="rbCmd"></pre><span class="trow"><button type="button" class="btn sm" id="rbCopyCmd">Copy command</button><span class="thint" id="rbPlanErr"></span></span></div>
     <div class="trow"><button class="btn primary" id="rbGo">Start</button><button class="btn" id="rbStop" hidden>Stop</button><span class="tprog" id="rbProg" hidden><i></i></span><span class="thint" id="rbState"></span></div>
+    <div class="trow"><input id="rbName" placeholder="Job name, for example Backup of Documents" spellcheck="false" style="flex:1;max-width:320px"><button type="button" class="btn" id="rbSave">${ic('clock')}${saved ? 'Save job' : 'Save as job'}</button><span class="thint">Saved jobs can run again or on a schedule: Tools → Robocopy jobs.</span></div>
     <div id="rbOut"></div>`, () => { closed = true; });
   w.classList.add('wide');
   const $w = q => w.querySelector(q);
   $w('#rbDest').value = ctx.dest || '';
   if (ctx.mov) w.querySelector('[name=rbMode][value=move]').checked = true;
+  if (saved){
+    const o = saved.options;
+    $w('#rbName').value = saved.name; $w('#rbDest').value = o.dest || '';
+    w.querySelector(`[name=rbMode][value=${o.mov ? 'move' : 'copy'}]`).checked = true;
+    $w('#rbSub').checked = !!o.subdirs; $w('#rbMir').checked = !!o.mirror; $w('#rbXo').checked = !!o.skipOlder;
+    $w('#rbMt').value = String(o.threads || 0); $w('#rbR').value = o.retries; $w('#rbW').value = o.wait;
+    $w('#rbSec').checked = !!o.keepSecurity; $w('#rbDt').checked = !!o.dirTimes; $w('#rbZ').checked = !!o.restartable; $w('#rbL').checked = !!o.testOnly;
+    $w('#rbXf').value = o.excludeFiles || ''; $w('#rbXd').value = o.excludeDirs || ''; $w('#rbLog').value = o.log || '';
+  }
   let planT = 0, armed = false, running = 0, lastCmd = '', closed = false;
   const gone = () => closed || !w.isConnected;
   const drawList = () => {
@@ -3081,6 +3093,15 @@ function openRobocopy(ctx = {}){
     $w('#rbLog').value = join(p, `robocopy-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.txt`); sync();
   };
   $w('#rbCopyCmd').onclick = () => lastCmd ? copyText(lastCmd, 'Command copied') : toast('There’s no command yet.', true);
+  $w('#rbSave').onclick = async () => {
+    const name = $w('#rbName').value.trim();
+    if (!name){ $w('#rbName').focus(); return toast('Give the job a name first.', true); }
+    try {
+      await invoke('robojobs_save', {job:{id:saved ? saved.id : '', name, options:opts()}});
+      if (saved){ toast(`Saved “${name}”`); openRoboJobs(); }
+      else toast(`Saved “${name}”. Find it in Tools → Robocopy jobs.`);
+    } catch (e){ err(e); }
+  };
   $w('#rbStop').onclick = () => { if (running) invoke('tool_cancel', {job:running}).catch(() => {}); };
   $w('#rbGo').onclick = async () => {
     const o = opts();
@@ -3117,6 +3138,111 @@ function openRobocopy(ctx = {}){
   };
   drawList(); sync();
   ($w('#rbDest').value ? $w('#rbGo') : $w('#rbDest')).focus();
+}
+
+/* ---------- Saved Robocopy jobs ---------- */
+// Saved in %LOCALAPPDATA%\Files\robocopy-jobs.json by Rust. Schedules are Task Scheduler tasks in its
+// "Files" folder that start `files.exe --robocopy-job <id>` without a window.
+const RJ_DAYS = [['MON','Monday'],['TUE','Tuesday'],['WED','Wednesday'],['THU','Thursday'],['FRI','Friday'],['SAT','Saturday'],['SUN','Sunday']];
+function rjWhen(sc){
+  if (!sc) return 'Not scheduled';
+  if (sc.kind === 'logon') return 'Runs when you sign in to Windows';
+  if (sc.kind === 'weekly') return `Runs every ${(RJ_DAYS.find(d => d[0] === sc.day) || ['', sc.day])[1]} at ${sc.time}`;
+  return `Runs every day at ${sc.time}`;
+}
+function rjWhat(o){
+  const what = o.sources.length === 1 ? `“${baseName(o.sources[0]) || o.sources[0]}”` : plural(o.sources.length, 'item');
+  return `${o.mirror ? 'Mirror' : o.mov ? 'Move' : 'Copy'} ${what} to ${o.dest}${o.testOnly ? ' (test only)' : ''}`;
+}
+function rjLast(l){
+  if (!l) return '<span class="thint">Never run</span>';
+  const how = l.how === 'schedule' ? ' (scheduled)' : '';
+  const when = `${esc(fmtRel(l.at))}${how}`;
+  if (l.error) return `<span class="badge bad">${ic('x')}Failed</span> ${when}: ${esc(l.error)}`;
+  if (l.cancelled) return `Stopped ${when}`;
+  const bad = l.exitCode >= 8 || l.errorCount > 0;
+  return `${bad ? `<span class="badge bad">${ic('x')}Errors</span> ` : ''}Last run ${when}: ${plural(l.files, 'file')} · ${fmtSize(l.bytes)}${l.errorCount ? ` · ${plural(l.errorCount, 'error')}` : ''}`;
+}
+async function openRoboJobs(){
+  let jobs = [], running = new Map(), closed = false, armed = '';
+  const w = toolWindow('Robocopy jobs', 'clock', `<div id="rjList" style="display:flex;flex-direction:column;gap:10px"><span class="thint">Loading…</span></div>
+    <div class="trow"><button class="btn" id="rjNew">${ic('plus')}New job…</button><span class="thint">Or open Copy with Robocopy and click Save as job.</span></div>`, () => { closed = true; });
+  w.classList.add('wide');
+  const $w = q => w.querySelector(q);
+  const draw = () => {
+    if (closed) return;
+    $w('#rjList').innerHTML = !jobs.length ? `<div class="tbox"><span class="thint">No saved jobs yet. Set up a copy in Copy with Robocopy, give it a name and click Save as job.</span></div>`
+      : jobs.map(j => {
+        const r = running.get(j.id), sc = j.schedule;
+        return `<div class="tbox" data-rj="${esc(j.id)}">
+          <div class="tbig">${esc(j.name)}</div>
+          <span class="thint" title="${esc(j.options.sources.join('\n'))}">${esc(rjWhat(j.options))}</span>
+          <span>${ic('clock')} ${esc(rjWhen(sc))}${sc && j.nextRun ? ` · next: ${esc(ffmt.format(new Date(j.nextRun)))}` : ''}</span>
+          <span>${rjLast(j.last)}</span>
+          <div class="trow">
+            ${r ? `<button class="btn sm" data-rja="stop">Stop</button><span class="tprog"><i></i></span><span class="thint" data-rjs></span>`
+                : `<button class="btn sm ${armed === 'run:' + j.id ? 'danger' : 'primary'}" data-rja="run">${armed === 'run:' + j.id ? 'Click again: Mirror deletes extra files in the destination' : 'Run now'}</button><button class="btn sm" data-rja="edit">Edit</button><button class="btn sm" data-rja="dup">Duplicate</button><button class="btn sm" data-rja="sched">Schedule…</button>${j.last && j.last.log ? `<button class="btn sm" data-rja="log">Open log</button>` : ''}<button class="btn sm${armed === 'del:' + j.id ? ' danger' : ''}" data-rja="del">${armed === 'del:' + j.id ? 'Click again to delete' : 'Delete'}</button>`}
+          </div>
+          <div data-rjsched hidden class="trow">
+            <select data-rjk><option value="">Not scheduled</option><option value="daily">Every day</option><option value="weekly">Every week</option><option value="logon">When I sign in</option></select>
+            <select data-rjd>${RJ_DAYS.map(d => `<option value="${d[0]}">${d[1]}</option>`).join('')}</select>
+            <input type="time" data-rjt value="08:00">
+            <button class="btn sm primary" data-rja="schedsave">Save schedule</button>
+            <span class="thint">Runs without a window, also when Files is closed. You must be signed in to Windows.</span>
+          </div>
+        </div>`;
+      }).join('');
+    w.querySelectorAll('[data-rjsched]').forEach(box => {
+      const j = jobs.find(x => x.id === box.closest('[data-rj]').dataset.rj), sc = j.schedule || {};
+      box.querySelector('[data-rjk]').value = sc.kind || ''; box.querySelector('[data-rjd]').value = sc.day || 'MON'; box.querySelector('[data-rjt]').value = sc.time || '08:00';
+      const sync = () => { const k = box.querySelector('[data-rjk]').value; box.querySelector('[data-rjd]').hidden = k !== 'weekly'; box.querySelector('[data-rjt]').hidden = k !== 'daily' && k !== 'weekly'; };
+      box.querySelector('[data-rjk]').onchange = sync; sync();
+    });
+  };
+  const load = async () => { try { jobs = await invoke('robojobs_list'); } catch (e){ err(e); } draw(); };
+  $w('#rjNew').onclick = () => openRobocopy({sources:[]});
+  w.addEventListener('click', async e => {
+    const b = e.target.closest('[data-rja]'); if (!b) return;
+    const box = b.closest('[data-rj]'), id = box.dataset.rj, j = jobs.find(x => x.id === id), a = b.dataset.rja;
+    const was = armed; armed = '';
+    if (was && was !== a + ':' + id) draw();
+    if (a === 'edit') return openRobocopy({job:j});
+    if (a === 'log') return invoke('open_path', {path:j.last.log, trustCloud:SET.trustCloud}).catch(err);
+    if (a === 'sched'){ const s = box.querySelector('[data-rjsched]'); s.hidden = !s.hidden; return; }
+    if (a === 'stop'){ const r = running.get(id); if (r) invoke('tool_cancel', {job:r}).catch(() => {}); return; }
+    if (a === 'dup'){
+      try { await invoke('robojobs_save', {job:{id:'', name:`${j.name} (copy)`, options:j.options}}); await load(); } catch (e){ err(e); }
+      return;
+    }
+    if (a === 'del'){
+      if (was !== 'del:' + id){ armed = 'del:' + id; return draw(); }
+      try { await invoke('robojobs_delete', {id}); toast(`Deleted “${j.name}”`); await load(); } catch (e){ err(e); }
+      return;
+    }
+    if (a === 'schedsave'){
+      const k = box.querySelector('[data-rjk]').value;
+      const schedule = k ? {kind:k, time:box.querySelector('[data-rjt]').value, day:box.querySelector('[data-rjd]').value} : null;
+      try { await invoke('robojobs_schedule', {id, schedule}); toast(schedule ? `“${j.name}”: ${rjWhen(schedule).toLowerCase()}` : `“${j.name}” is no longer scheduled`); await load(); } catch (e){ err(e); }
+      return;
+    }
+    if (a === 'run'){
+      if (j.options.mirror && !j.options.testOnly && was !== 'run:' + id){ armed = 'run:' + id; return draw(); }
+      const job = newJob(), rb = {job, title:`Robocopy: ${j.name}`, done:0, total:0, label:''};
+      running.set(id, job); QROBO.set(job, rb); renderQueue(); draw();
+      const row = () => w.querySelector(`[data-rj="${CSS.escape(id)}"]`);
+      try {
+        const s = await runJob('robojobs_run', {id, job}, row() && row().querySelector('.tprog'), row() && row().querySelector('[data-rjs]'), p => {
+          rb.done = p.done; rb.total = p.total; rb.label = p.label; renderQueue();
+          return p.total ? `${p.label} · ${fmtSize(p.done)} of about ${fmtSize(p.total)}` : p.label;
+        });
+        const bad = s.exitCode >= 8 || s.errorCount > 0;
+        if (closed || !w.isConnected) toast(`${j.name}: ${s.cancelled ? 'stopped' : bad ? 'finished with errors' : 'done'} · ${plural(s.files, 'file')} · ${fmtSize(s.bytes)}`, bad);
+        S.cache.clear(); refresh({keep:true, quiet:true});
+      } catch (e){ err(e); }
+      finally { running.delete(id); QROBO.delete(job); renderQueue(); if (!closed && w.isConnected) load(); }
+    }
+  });
+  load();
 }
 
 /* ---------- Quick look (Space) ---------- */

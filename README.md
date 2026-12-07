@@ -43,6 +43,12 @@ Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the 
 it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
 their window.
 
+## Saved Robocopy jobs
+
+In the Robocopy window, give the copy a name and click Save as job. Tools → Robocopy jobs lists them: run one
+again, edit, duplicate or delete it, open its log, or schedule it daily, weekly or at sign-in. Scheduled jobs run
+through Windows Task Scheduler without a window, also when Files is closed.
+
 ## ZIP files
 
 A .zip opens like a folder: browse it, preview files with Space, and copy or drag files out to extract them.

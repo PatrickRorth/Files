@@ -9,6 +9,7 @@ pub mod jobs;
 pub mod locks;
 pub mod rename;
 pub mod robocopy;
+pub mod robojobs;
 pub mod sizemap;
 
 /// Runs PowerShell hidden and returns its standard output. Values go in through environment

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-#[derive(Deserialize, Clone, Default, Debug)]
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Options {
     pub sources: Vec<String>,
@@ -120,7 +120,7 @@ fn common_flags(o: &Options) -> Vec<String> {
         f.push("/L".into());
     }
     if !o.log.trim().is_empty() {
-        f.push(format!("/LOG+:{}", o.log.trim()));
+        f.push(format!("/UNILOG+:{}", o.log.trim()));
         f.push("/TEE".into());
     }
     // Output Files can read in any Windows language: full paths and sizes, no headers or percentages.
@@ -246,7 +246,7 @@ fn error_line(line: &str) -> bool {
 
 /// Robocopy writes in the console's OEM code page (æøå would come out broken as UTF-8).
 #[cfg(windows)]
-fn decode(bytes: &[u8]) -> String {
+pub fn decode(bytes: &[u8]) -> String {
     use windows_sys::Win32::Globalization::{MultiByteToWideChar, CP_OEMCP};
     if bytes.is_empty() {
         return String::new();
@@ -272,6 +272,12 @@ pub fn run(o: &Options, flag: &AtomicBool, rep: &mut Reporter) -> Result<Summary
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let steps = plan(o)?;
+    // /UNILOG+ only writes Unicode into a file that already starts with a UTF-16 mark; a new file gets
+    // the old OEM code page and names like "æøå" come out broken.
+    let log = o.log.trim();
+    if !log.is_empty() && std::fs::metadata(log).map(|m| m.len() == 0).unwrap_or(true) {
+        let _ = std::fs::write(log, [0xFF, 0xFE]);
+    }
     rep.report(0, 0, "Counting files…");
     let (_, total) = estimate(o, flag);
     let mut sum = Summary { test_only: o.test_only, ..Default::default() };

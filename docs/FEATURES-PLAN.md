@@ -135,7 +135,7 @@ Total: roughly 40–45 hours.
 - [x] 3. Undo (Ctrl+Z)
 - [x] 4. Quick look (Space)
 - [x] 5. ZIP as a folder
-- [ ] 6. Saved Robocopy jobs and schedules
+- [x] 6. Saved Robocopy jobs and schedules
 - [ ] 7. Network: servers and shares
 - [ ] 8. Search inside files
 - [ ] 9. Delete the undeletable
@@ -194,3 +194,14 @@ Total: roughly 40–45 hours.
   Names: UTF-8 or the OEM code page (old Windows ZIPs), so æøå work. Tested with unit tests (æøå, 3 MB file,
   subfolder extract, skip-all) and in the real app (compress, browse, Quick look text and image, extract, 7z).
   Next: feature 6 (saved Robocopy jobs and schedules).
+- 2026-12-07: feature 6 done (`src/tools/robojobs.rs`, "Saved Robocopy jobs" in `ui/index.html`). Save as job in
+  the Robocopy window stores name + options in %LOCALAPPDATA%/Files/robocopy-jobs.json. Tools → Robocopy jobs:
+  Run now (progress, Stop, also in the queue panel), Edit, Duplicate, Schedule, Open log, Delete (click twice;
+  Mirror runs also need a second click). Schedules are Task Scheduler tasks "Files Robocopy <id>" in the root
+  folder (daily, weekly, at sign-in) running `files.exe --robocopy-job <id>` with no window; each run appends to
+  its log (robocopy-logs/<id>.txt unless the job has its own) and saves its result. If Windows refuses to create
+  the task (some PCs only allow administrators), Files asks once via UAC; the task still runs as you. Robocopy
+  logs are now Unicode (/UNILOG+ with a UTF-16 mark), so æøå show in logs. Tested in the real app: save, run,
+  edit, duplicate, delete, and the headless run with Files closed. Not yet seen: a run fired by Task Scheduler
+  itself (this PC needs the UAC click).
+  Next: feature 7 (network: servers and shares).

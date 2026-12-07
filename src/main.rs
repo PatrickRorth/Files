@@ -1155,6 +1155,41 @@ async fn tool_acl(path: String) -> Res<tools::acl::Acl> {
     blocking(move || tools::acl::read(&path)).await
 }
 
+/// Saved Robocopy jobs, with the next scheduled run.
+#[tauri::command]
+async fn robojobs_list() -> Res<Vec<tools::robojobs::SavedJob>> {
+    blocking(|| Ok(tools::robojobs::list())).await
+}
+
+#[tauri::command]
+async fn robojobs_save(job: tools::robojobs::SavedJob) -> Res<tools::robojobs::SavedJob> {
+    blocking(move || tools::robojobs::save(job)).await
+}
+
+#[tauri::command]
+async fn robojobs_delete(id: String) -> Res<()> {
+    blocking(move || tools::robojobs::delete(&id)).await
+}
+
+#[tauri::command]
+async fn robojobs_schedule(id: String, schedule: Option<tools::robojobs::Schedule>) -> Res<tools::robojobs::SavedJob> {
+    blocking(move || tools::robojobs::set_schedule(&id, schedule)).await
+}
+
+/// Runs a saved job from the list, with progress events and Stop like the Robocopy window.
+#[tauri::command]
+async fn robojobs_run(app: tauri::AppHandle, jobs: tauri::State<'_, tools::jobs::Jobs>, id: String, job: u64) -> Res<tools::robocopy::Summary> {
+    let flag = jobs.start(job);
+    let jobs2 = jobs.inner().clone();
+    let r = blocking(move || {
+        let mut rep = tools::jobs::Reporter::new(Some(app), job);
+        tools::robojobs::run(&id, "list", &flag, &mut rep)
+    })
+    .await;
+    jobs2.finish(job);
+    r
+}
+
 /// Copy or move with Robocopy: the command lines for these options (shown live in the window).
 #[tauri::command]
 async fn tool_robocopy_plan(options: tools::robocopy::Options) -> Res<Vec<tools::robocopy::Step>> {
@@ -1629,6 +1664,10 @@ async fn shell_invoke(window: tauri::WebviewWindow, state: tauri::State<'_, Shel
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 3 && args[1] == "--robocopy-job" {
+        // Started by Task Scheduler: run the saved job without a window, then quit.
+        std::process::exit(tools::robojobs::run_headless(&args[2]));
+    }
     if args.len() >= 3 && args[1] == "--broker" {
         std::process::exit(broker::serve(&args[2]));
     }
@@ -1765,6 +1804,11 @@ fn main() {
             tool_acl,
             tool_robocopy_plan,
             tool_robocopy,
+            robojobs_list,
+            robojobs_save,
+            robojobs_delete,
+            robojobs_schedule,
+            robojobs_run,
             pick_folder,
             startup_request,
             default_fm_status,

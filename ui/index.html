@@ -777,6 +777,7 @@ const ICONS = {
   print:'<path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/>',
   play:'<path d="M7 4.5l12 7.5-12 7.5z"/>', pause:'<path d="M8 5v14M16 5v14"/>',
   settings:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  layers:'<path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/><path d="m2 17.5 10 5 10-5" opacity=".5"/>',
   tab:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h7V5"/>', refresh:'<path d="M20 11a8 8 0 0 0-14.6-4.5L3 9M3 4v5h5M4 13a8 8 0 0 0 14.6 4.5L21 15M21 20v-5h-5"/>',
   pc:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>', drive:'<rect x="3" y="7" width="18" height="10" rx="2.5"/><path d="M17 12h.01M3 13h18"/>',
   terminal:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>', eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
@@ -844,7 +845,7 @@ function normalizeTyped(v){
 }
 
 /* ---------- State ---------- */
-const S = {view:'grid', sort:{k:'name', d:1}, preview:innerWidth > 1080, hidden:false, tabs:[], tab:0,
+const S = {view:'grid', sort:{k:'name', d:1}, preview:innerWidth > 1080, hidden:false, tabs:[], tab:0, workspaces:[], wsName:"",
   sel:new Set(), anchor:null, focus:null, renaming:null, clip:null, places:[], drives:[], pins:[], stars:{}, tags:{}, recent:[],
   raw:[], loading:false, error:null, limit:1500, cache:new Map(), sizes:new Map(), busy:null, typeBuf:'', typeT:0,
   servers:[], grepOn:false, expanded:new Set(), tree:new Map(), treeLoading:new Set(), watching:undefined, ids:[], me:''};
@@ -951,8 +952,28 @@ function applySettings(){
 function persist(){
   try {
     localStorage.setItem(KEY, JSON.stringify({settings:SET, view:S.view, sort:S.sort, preview:S.preview, hidden:S.hidden, pins:S.pins,
-      stars:S.stars, tags:S.tags, recent:S.recent.slice(0, 30), servers:S.servers, tabs:S.tabs.map(t => t.panes[0].loc), tabIds:S.tabs.map(t => t.panes[0].id || ''), tabViews:S.tabs.map(t => t.panes[0].view || S.view), tabSplits:S.tabs.map(t => t.split && t.panes[1] ? {split:t.split, ratio:t.ratio, active:t.active, loc:t.panes[1].loc, id:t.panes[1].id || '', view:t.panes[1].view || S.view} : null), tab:S.tab, expanded:[...S.expanded].slice(0, 200)}));
+      stars:S.stars, tags:S.tags, recent:S.recent.slice(0, 30), servers:S.servers, ...tabsState(), expanded:[...S.expanded].slice(0, 200), workspaces:S.workspaces, wsName:S.wsName}));
   } catch {}
+}
+// The open tabs (with split views, views and identities) as plain data, for saving and for workspaces.
+function tabsState(){
+  return {tabs:S.tabs.map(t => t.panes[0].loc), tabIds:S.tabs.map(t => t.panes[0].id || ''), tabViews:S.tabs.map(t => t.panes[0].view || S.view), tabSplits:S.tabs.map(t => t.split && t.panes[1] ? {split:t.split, ratio:t.ratio, active:t.active, loc:t.panes[1].loc, id:t.panes[1].id || '', view:t.panes[1].view || S.view} : null), tab:S.tab};
+}
+function tabsFrom(d){
+  if (!d || !Array.isArray(d.tabs) || !d.tabs.length) return null;
+  const okView = v => ['grid','list','columns'].includes(v);
+  const tabs = d.tabs.map((l, i) => {
+    if (typeof l !== 'string') return null;
+    const t = mkTab(l, (Array.isArray(d.tabIds) && typeof d.tabIds[i] === 'string') ? d.tabIds[i] : '');
+    if (Array.isArray(d.tabViews) && okView(d.tabViews[i])) t.panes[0].view = d.tabViews[i];
+    const sp = Array.isArray(d.tabSplits) && d.tabSplits[i];
+    if (sp && typeof sp.loc === 'string' && (sp.split === 'v' || sp.split === 'h')){
+      t.panes[1] = newTab(sp.loc, typeof sp.id === 'string' ? sp.id : '', okView(sp.view) ? sp.view : S.view); t.split = sp.split;
+      t.ratio = Math.max(.15, Math.min(.85, +sp.ratio || .5)); t.active = sp.active === 1 ? 1 : 0;
+    }
+    return t;
+  }).filter(Boolean);
+  return tabs.length ? {tabs, tab:Math.max(0, Math.min(d.tab || 0, tabs.length - 1))} : null;
 }
 function restore(){
   try {
@@ -965,17 +986,9 @@ function restore(){
     if (typeof d.preview === 'boolean') S.preview = d.preview;
     S.expanded = new Set(Array.isArray(d.expanded) ? d.expanded : []);
     S.hidden = !!d.hidden; S.pins = d.pins || []; S.stars = d.stars || {}; S.tags = d.tags || {}; S.recent = d.recent || []; S.servers = Array.isArray(d.servers) ? d.servers.filter(x => typeof x === 'string') : [];
-    if (Array.isArray(d.tabs) && d.tabs.length){ S.tabs = d.tabs.filter(l => typeof l === 'string').map((l, i) => {
-      const t = mkTab(l, (Array.isArray(d.tabIds) && typeof d.tabIds[i] === 'string') ? d.tabIds[i] : '');
-      const okView = v => ['grid','list','columns'].includes(v);
-      if (Array.isArray(d.tabViews) && okView(d.tabViews[i])) t.panes[0].view = d.tabViews[i];
-      const sp = Array.isArray(d.tabSplits) && d.tabSplits[i];
-      if (sp && typeof sp.loc === 'string' && (sp.split === 'v' || sp.split === 'h')){
-        t.panes[1] = newTab(sp.loc, typeof sp.id === 'string' ? sp.id : '', okView(sp.view) ? sp.view : S.view); t.split = sp.split;
-        t.ratio = Math.max(.15, Math.min(.85, +sp.ratio || .5)); t.active = sp.active === 1 ? 1 : 0;
-      }
-      return t;
-    }); S.tab = Math.min(d.tab || 0, S.tabs.length - 1); }
+    S.workspaces = Array.isArray(d.workspaces) ? d.workspaces.filter(w => w && typeof w.name === 'string' && w.state) : [];
+    S.wsName = typeof d.wsName === 'string' ? d.wsName : '';
+    const ts = tabsFrom(d); if (ts){ S.tabs = ts.tabs; S.tab = ts.tab; }
   } catch {}
 }
 
@@ -1967,6 +1980,61 @@ function openTerminalAdmin(p){ invoke('open_terminal_admin', {path:p}).then(ok =
 const termLabel = () => { const x = curId() && identOf(curId()); return x ? `Open PowerShell as ${x.name}` : 'Open in Terminal'; };
 const termItems = p => [{label:termLabel(), icon:'terminal', run:() => openTerminal(p)}, {label:'Open Terminal as administrator', icon:'shield', run:() => openTerminalAdmin(p)}];
 function newTabAt(loc){ S.tabs.push(mkTab(loc, curId())); S.tab = S.tabs.length - 1; track(loc); persist(); refresh(); }
+
+/* ---------- Workspaces (FEATURES-PLAN feature 12) ---------- */
+// A workspace is a named copy of the open tabs: their folders, split views, views and identities.
+const wsFind = name => S.workspaces.find(w => w.name.toLowerCase() === name.toLowerCase());
+const wsDesc = st => { const n = st.tabs.length, sp = (st.tabSplits || []).filter(Boolean).length; return plural(n, 'tab') + (sp ? `, ${sp} split` : ''); };
+function saveWorkspace(name){
+  const st = tabsState(), old = wsFind(name);
+  if (old){ old.state = st; old.saved = Date.now(); old.name = name; }
+  else S.workspaces.push({name, saved:Date.now(), state:st});
+  S.workspaces.sort((a, b) => a.name.localeCompare(b.name));
+  S.wsName = name; persist();
+  toast(`${old ? 'Updated' : 'Saved'} workspace “${name}” (${wsDesc(st)})`);
+}
+function saveWorkspaceAs(){
+  const w = toolWindow('Save tabs as a workspace', 'layers', `
+    <label class="tfield"><span>Name</span><input id="wsName" spellcheck="false" autocomplete="off" maxlength="60"></label>
+    <div class="trow"><span class="thint" id="wsHint"></span></div>
+    <div class="trow"><button class="btn primary" id="wsSave">Save</button><button class="btn" id="wsCancel">Cancel</button></div>`);
+  const i = w.querySelector('#wsName'), b = w.querySelector('#wsSave'), h = w.querySelector('#wsHint');
+  i.value = S.wsName || '';
+  const upd = () => { const n = i.value.trim(), o = n && wsFind(n); b.disabled = !n; b.textContent = o ? 'Replace' : 'Save'; h.textContent = o ? `Replaces the saved “${o.name}” (${wsDesc(o.state)}) with these ${plural(S.tabs.length, 'tab')}.` : `Saves ${wsDesc(tabsState())}, with their folders, views and identities.`; };
+  i.addEventListener('input', upd);
+  i.addEventListener('keydown', e => { if (e.key === 'Enter' && !b.disabled) b.click(); });
+  b.onclick = () => { const n = i.value.trim(); if (!n) return; closeModal(); saveWorkspace(n); };
+  w.querySelector('#wsCancel').onclick = closeModal;
+  upd(); i.focus(); i.select();
+}
+function openWorkspace(name){
+  const ws = wsFind(name); if (!ws) return toast(`There’s no workspace called “${name}”.`, true);
+  const ts = tabsFrom(ws.state); if (!ts) return toast(`Workspace “${ws.name}” has no tabs.`, true);
+  const known = new Set(S.ids.map(x => x.id)); let lost = 0;
+  ts.tabs.forEach(t => t.panes.forEach(p => { if (p.id && !known.has(p.id)){ p.id = ''; lost++; } }));
+  S.tabs = ts.tabs; S.tab = ts.tab; S.wsName = ws.name;
+  persist(); main.scrollTop = 0;
+  const op = otherPane(); if (op) op.stale = true;
+  refresh();
+  toast(`Opened workspace “${ws.name}”` + (lost ? `. ${plural(lost, 'tab')} used an identity that’s gone, so ${lost === 1 ? 'it uses' : 'they use'} your own account.` : ''));
+}
+function deleteWorkspace(name){
+  const ws = wsFind(name); if (!ws) return;
+  modal({title:`Delete workspace “${ws.name}”?`, body:`Only the saved list of tabs is deleted (${wsDesc(ws.state)}). No files or folders are touched.`, confirm:'Delete', danger:true, run:() => {
+    S.workspaces = S.workspaces.filter(w => w !== ws); if (S.wsName === ws.name) S.wsName = '';
+    persist(); toast(`Deleted workspace “${ws.name}”`);
+  }});
+}
+function workspaceItems(){
+  const ws = S.workspaces;
+  return [{label:'Workspaces', header:true},
+    ...ws.map(w => ({label:w.name, icon:w.name === S.wsName ? 'check' : 'layers', run:() => openWorkspace(w.name)})),
+    ...(ws.length ? [] : [{label:'No saved workspaces yet', icon:'layers', disabled:true}]),
+    '-',
+    ...(S.wsName && wsFind(S.wsName) ? [{label:`Update “${S.wsName}” with these tabs`, icon:'restore', run:() => saveWorkspace(S.wsName)}] : []),
+    {label:'Save tabs as workspace…', icon:'plus', run:saveWorkspaceAs},
+    ...(ws.length ? [{label:'Delete workspace', icon:'trash', danger:true, children:ws.map(w => ({label:w.name, icon:'layers', run:() => deleteWorkspace(w.name)}))}] : [])];
+}
 
 /* ---------- Menus ---------- */
 // Menus are a stack: level 0 is the menu itself, deeper levels are open submenus.
@@ -3869,6 +3937,10 @@ function commands(){
     {label:S.hidden ? 'Hide hidden items' : 'Show hidden items', icon:'eye', kbd:'Ctrl+H', run:() => act('hidden')},
     {label:'Settings', icon:'settings', kbd:'Ctrl+,', run:openSettings},
     {label:'New tab', icon:'tab', kbd:'Ctrl+T', run:() => act('newtab')},
+    ...S.workspaces.map(w => ({label:`Open workspace: ${w.name}`, icon:'layers', run:() => openWorkspace(w.name)})),
+    {label:'Save tabs as workspace…', icon:'layers', run:saveWorkspaceAs},
+    ...(S.wsName && wsFind(S.wsName) ? [{label:`Update workspace: ${S.wsName}`, icon:'layers', run:() => saveWorkspace(S.wsName)}] : []),
+    ...S.workspaces.map(w => ({label:`Delete workspace: ${w.name}`, icon:'trash', run:() => deleteWorkspace(w.name)})),
     {label:'New window', icon:'open', kbd:'Ctrl+N', run:() => invoke('new_window').catch(err)},
     {label:'Open in File Explorer', icon:'folder', run:() => invoke('open_in_explorer', {path:dest}).catch(err), ok:!!dest},
     {label:termLabel(), icon:'terminal', run:() => openTerminal(dest), ok:!!dest},
@@ -4033,6 +4105,15 @@ document.addEventListener('auxclick', e => {
   const it = e.target.closest('.item'); if (it){ const en = BY.get(it.dataset.key); if (en && en.dir){ e.preventDefault(); newTabAt(en.path); } }
 });
 document.addEventListener('contextmenu', e => { if (!e.target.closest('input, textarea, .textpv, .dl dd')) e.preventDefault(); });
+$('#tabs').addEventListener('contextmenu', e => {
+  e.preventDefault();
+  const tb = e.target.closest('.tab'), i = tb ? +tb.dataset.arg : -1;
+  const tabItems = i >= 0 ? [
+    {label:'New tab', icon:'tab', kbd:'Ctrl+T', run:() => act('newtab')},
+    {label:'Close tab', icon:'x', kbd:'Ctrl+W', disabled:S.tabs.length < 2, run:() => act('closetab', i)},
+    {label:'Close other tabs', icon:'x', disabled:S.tabs.length < 2, run:() => { S.tabs = [S.tabs[i]]; S.tab = 0; persist(); refresh(); }}, '-'] : [];
+  showMenu(e.clientX, e.clientY, [...tabItems, ...workspaceItems()]);
+});
 $('#side').addEventListener('contextmenu', e => {
   const s = e.target.closest('.sitem'); if (!s) return;
   const loc = s.dataset.loc; if (!isPath(loc)) return;

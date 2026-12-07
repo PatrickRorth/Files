@@ -141,7 +141,7 @@ Total: roughly 40–45 hours.
 - [x] 9. Delete the undeletable
 - [x] 10. Terminal as administrator / as an identity
 - [x] 11. Attributes and dates for many files
-- [ ] 12. Workspaces
+- [x] 12. Workspaces
 - [ ] 13. Git status
 
 ## Where we stopped
@@ -254,3 +254,12 @@ Total: roughly 40–45 hours.
   photos): applied in 0.75 s, photos got their EXIF date, Ctrl+Z restored all 1,000, Ctrl+Y and Ctrl+Z again
   worked. 2 Rust tests (EXIF parsing, setting attributes and dates on a file, a folder and a read-only file).
   Next: feature 12 (Workspaces).
+- 2026-12-07: feature 12 done (UI only). Right-click the tab bar: Workspaces list (click to open), Update
+  "<current>" with these tabs, Save tabs as workspace…, Delete workspace ▸ (asks first); right-click a tab also
+  gives New tab / Close tab / Close other tabs. The palette has Open / Save / Update / Delete workspace. A
+  workspace stores the same data as the open tabs on restart (`tabsState()` / `tabsFrom()`, now shared): folders,
+  split views and ratio, views, identities. Opening one replaces the open tabs; a missing identity falls back to
+  your own account with a note. Kept in localStorage with the other settings. Tested in the app: saved 2 tabs + a
+  split, closed the other tabs, reopened (2 tabs, split back), found it in the palette; after a restart it was
+  listed and opened, then deleted; after another restart it stayed deleted.
+  Next: feature 13 (Git status).

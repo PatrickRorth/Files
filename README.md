@@ -43,6 +43,11 @@ Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the 
 it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
 their window.
 
+## Workspaces
+
+Right-click the tab bar and choose "Save tabs as workspace…" to keep the open tabs, split views and identities
+under a name. Open, update or delete workspaces from the same menu or from Ctrl+K.
+
 ## Attributes and dates
 
 Select files (Ctrl+A works for thousands), right-click → Tools → "Attributes and dates". Turn Read-only, Hidden

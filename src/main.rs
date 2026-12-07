@@ -1267,6 +1267,18 @@ async fn grep_search(app: tauri::AppHandle, jobs: tauri::State<'_, tools::jobs::
     r
 }
 
+/// Attributes, dates and photo taken dates of these items.
+#[tauri::command]
+async fn attrs_info(paths: Vec<String>) -> Res<Vec<tools::attrs::Info>> {
+    blocking(move || Ok(tools::attrs::info(&paths))).await
+}
+
+/// Sets attributes and dates; returns what couldn't be changed.
+#[tauri::command]
+async fn attrs_apply(changes: Vec<tools::attrs::Change>) -> Res<Vec<tools::attrs::Failure>> {
+    blocking(move || Ok(tools::attrs::apply(&changes))).await
+}
+
 /// Saved Robocopy jobs, with the next scheduled run.
 #[tauri::command]
 async fn robojobs_list() -> Res<Vec<tools::robojobs::SavedJob>> {
@@ -1920,6 +1932,8 @@ fn main() {
             net_map,
             net_unmap,
             grep_search,
+            attrs_info,
+            attrs_apply,
             open_terminal_admin,
             open_terminal_as,
             delete_force,

@@ -43,6 +43,13 @@ Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the 
 it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
 their window.
 
+## Attributes and dates
+
+Select files (Ctrl+A works for thousands), right-click → Tools → "Attributes and dates". Turn Read-only, Hidden
+and Archive on or off, and set the Modified and Created dates to a date you pick, to the other date, or to when
+each photo was taken (from the camera's EXIF data). The preview shows what changes before you apply, and Ctrl+Z
+puts everything back.
+
 ## Terminal as administrator or as an identity
 
 Right-click a folder for "Open Terminal as administrator" (Windows asks first). In a tab with a saved identity,

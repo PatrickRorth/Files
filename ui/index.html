@@ -581,6 +581,12 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 .rprev .new.chg{color:var(--fg);font-weight:600}
 .rprev .ic{width:12px;height:12px;color:var(--fg3)}
 .rprev .why{color:var(--danger);font-size:11.5px}
+.rbox input[type=datetime-local]{height:28px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);color:var(--fg);padding:0 6px;font:inherit;min-width:0;flex:1;outline:none;color-scheme:light dark}
+.rbox label > span:first-child{min-width:72px}
+.aprev div{grid-template-columns:minmax(0,1.3fr) 110px minmax(0,1fr) minmax(0,1fr)}
+.aprev .hd{position:sticky;top:0;background:var(--side);font-weight:600;color:var(--fg3);font-size:11.5px}
+.aprev .chg{color:var(--fg);font-weight:600}
+.aprev .same{color:var(--fg3)}
 .dgroups{display:flex;flex-direction:column;gap:8px;overflow:auto;min-height:0;flex:1}
 .dgroup{border:1px solid var(--line);border-radius:10px;background:var(--side)}
 .dgroup > div:first-child{display:flex;gap:10px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--line);font-size:12.5px;font-weight:600}
@@ -2436,6 +2442,7 @@ const TOOLS = [
   {id:'image', label:'Convert images', icon:'image', open:ctx => openImageConv(ctx)},
   {id:'locks', label:'Who is using this file?', icon:'lock', open:ctx => openLocks(ctx)},
   {id:'rename', label:'Rename many', icon:'pencil', open:ctx => openRenamer(ctx)},
+  {id:'attrs', label:'Attributes and dates', icon:'clock', open:ctx => openAttrs(ctx)},
   {id:'dupes', label:'Find duplicates', icon:'copy', open:ctx => openDupes(ctx)},
   {id:'compare', label:'Compare folders', icon:'columns', open:ctx => openCompare(ctx)},
   {id:'acl', label:'Permissions', icon:'shield', open:ctx => openAcl(ctx)},
@@ -2463,6 +2470,7 @@ function toolItemsFor(es){
   if (files.length === 1 && es.length === 1) out.push({label:'Check hash', icon:'shield', run:() => openTool('hash', {path:files[0].path})});
   if (es.length === 1) out.push({label:'Who is using this?', icon:'lock', run:() => openTool('locks', {path:es[0].path})}, {label:'Permissions', icon:'shield', run:() => openTool('acl', {path:es[0].path})});
   if (es.length > 1) out.push({label:`Rename ${es.length} items`, icon:'pencil', run:() => openTool('rename', {items:es})});
+  if (es.length && es.every(e => isPath(e.path))) out.push({label:'Attributes and dates…', icon:'clock', run:() => openTool('attrs', {items:es})});
   const imgs = files.filter(e => IMG_IN.has(ext(e.name)));
   if (imgs.length) out.push({label:imgs.length === 1 ? 'Convert image' : `Convert ${imgs.length} images`, icon:'image', run:() => openTool('image', {paths:imgs.map(e => e.path)})});
   if (files.length === 2 && es.length === 2) out.push({label:'Compare these two files', icon:'shield', run:() => openTool('hash', {path:files[0].path, path2:files[1].path})});
@@ -2850,6 +2858,102 @@ function openRenamer(ctx = {}){
     } catch (e){ err(e); $w('#rGo').disabled = false; }
   };
   draw(); v('rFind').focus();
+}
+
+/* Attributes and dates (FEATURES-PLAN feature 11) */
+const ATTR_KEYS = [['readonly', 'Read-only', 'R'], ['hidden', 'Hidden', 'H'], ['archive', 'Archive', 'A']];
+async function applyAttrs(changes){
+  const fails = [];
+  for (let i = 0; i < changes.length; i += 500) fails.push(...await invoke('attrs_apply', {changes:changes.slice(i, i + 500)}));
+  return fails;
+}
+function recordAttrs(before, after){
+  const paths = after.map(c => c.path);
+  return record({label:`change attributes and dates of ${uWhat(paths)}`,
+    undo:() => applyAttrs(before), redo:() => applyAttrs(after), undoCheck:() => paths, redoCheck:() => paths});
+}
+async function openAttrs(ctx = {}){
+  const items = (ctx.items || selected()).filter(e => !e.trashId && !e.drive && !e.place && isPath(e.path));
+  if (!items.length) return toast('Select the files and folders to change first.', true);
+  const tri = (k, l) => `<label><span>${l}</span><select data-a="${k}"><option value="">Leave as it is</option><option value="1">On</option><option value="0">Off</option></select></label>`;
+  const dateBox = (k, l, other) => `<div class="rbox"><b>${l}</b>
+      <label><select data-d="${k}"><option value="">Leave as it is</option><option value="set">Set to</option><option value="taken">When the photo was taken</option><option value="other">Same as ${other}</option></select></label>
+      <label><input type="datetime-local" step="1" data-dv="${k}"></label></div>`;
+  const w = toolWindow(`Attributes and dates · ${plural(items.length, 'item')}`, 'clock', `
+    <div class="rgrid">
+      <div class="rbox"><b>Attributes</b>${ATTR_KEYS.map(([k, l]) => tri(k, l)).join('')}</div>
+      ${dateBox('modified', 'Modified', 'created')}
+      ${dateBox('created', 'Created', 'modified')}
+    </div>
+    <div class="trow"><b style="font-size:12.5px">Preview</b><span class="thint" id="aSum">Reading the items…</span></div>
+    <div class="rprev aprev" id="aPrev"></div>
+    <div class="trow"><button class="btn primary" id="aGo" disabled>Apply</button><span class="thint">You can undo this with Ctrl+Z.</span></div>`);
+  w.classList.add('wide');
+  const $w = q => w.querySelector(q);
+  const pad2 = n => String(n).padStart(2, '0');
+  const local = t => { const d = new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; };
+  const fdt = t => t ? new Date(t).toLocaleString(undefined, {year:'numeric', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '–';
+  const flags = o => ATTR_KEYS.map(([k, , s]) => o[k] ? s : '·').join(' ');
+  let info = [];
+  try {
+    for (let i = 0; i < items.length; i += 500) info.push(...await invoke('attrs_info', {paths:items.slice(i, i + 500).map(e => e.path)}));
+  } catch (e){ return err(e); }
+  if (!$w('#aPrev')) return;
+  info = info.filter(x => !x.error);
+  const now = local(Date.now());
+  w.querySelectorAll('[data-dv]').forEach(i => i.value = now);
+  const photos = info.filter(x => x.taken).length;
+  if (!photos) w.querySelectorAll('option[value=taken]').forEach(o => { o.disabled = true; o.textContent += ' (no photos with a date)'; });
+  function compute(){
+    const a = {}; w.querySelectorAll('[data-a]').forEach(s => a[s.dataset.a] = s.value === '' ? null : s.value === '1');
+    const mode = k => $w(`[data-d=${k}]`).value, val = k => { const v = $w(`[data-dv=${k}]`).value; return v ? new Date(v).getTime() : null; };
+    w.querySelectorAll('[data-dv]').forEach(i => i.disabled = mode(i.dataset.dv) !== 'set');
+    const pick = (x, k, other) => {
+      const m = mode(k);
+      if (m === 'set') return val(k) ?? x[k];
+      if (m === 'taken') return x.taken ?? x[k];
+      if (m === 'other'){ const om = mode(other); return om === 'other' ? x[k] : om ? pick(x, other, k) : x[other]; }
+      return x[k];
+    };
+    return info.map(x => {
+      const n = {...x};
+      ATTR_KEYS.forEach(([k]) => { if (a[k] !== null) n[k] = a[k]; });
+      n.modified = pick(x, 'modified', 'created'); n.created = pick(x, 'created', 'modified');
+      const chg = {attrs:ATTR_KEYS.some(([k]) => n[k] !== x[k]), modified:n.modified !== x.modified, created:n.created !== x.created};
+      return {x, n, chg, any:chg.attrs || chg.modified || chg.created};
+    });
+  }
+  function draw(){
+    const rows = compute(), changed = rows.filter(r => r.any);
+    const get = (o, k) => k === 'attrs' ? o : o[k];
+    const cell = (r, k, f) => r.chg[k] ? `<span class="chg" title="${esc(f(get(r.x, k)))} → ${esc(f(get(r.n, k)))}">${esc(f(get(r.n, k)))}</span>` : `<span class="same">${esc(f(get(r.x, k)))}</span>`;
+    const shown = rows.slice(0, 400);
+    $w('#aPrev').innerHTML = `<div class="hd"><span>Name</span><span>R H A</span><span>Modified</span><span>Created</span></div>` + shown.map(r => `<div><span title="${esc(r.x.path)}">${esc(baseName(r.x.path))}</span>${cell(r, 'attrs', flags)}${cell(r, 'modified', fdt)}${cell(r, 'created', fdt)}</div>`).join('')
+      + (rows.length > shown.length ? `<div><span class="same">…and ${plural(rows.length - shown.length, 'more item')}</span></div>` : '');
+    const noTaken = ['modified', 'created'].some(k => $w(`[data-d=${k}]`).value === 'taken') ? info.length - photos : 0;
+    $w('#aSum').textContent = `${plural(changed.length, 'item')} will change.` + (noTaken ? ` ${plural(noTaken, 'item')} without a photo date ${noTaken === 1 ? 'keeps its' : 'keep their'} date.` : '') + (info.length < items.length ? ` ${items.length - info.length} couldn’t be read.` : '');
+    $w('#aGo').disabled = !changed.length;
+    $w('#aGo').textContent = changed.length ? `Apply to ${plural(changed.length, 'item')}` : 'Apply';
+    return changed;
+  }
+  w.addEventListener('input', draw); w.addEventListener('change', draw);
+  $w('#aGo').onclick = async () => {
+    const rows = draw(); if (!rows.length) return;
+    $w('#aGo').disabled = true; $w('#aSum').textContent = `Changing ${plural(rows.length, 'item')}…`;
+    const full = o => ({path:o.path, readonly:o.readonly, hidden:o.hidden, archive:o.archive, created:o.created, modified:o.modified});
+    const before = rows.map(r => full(r.x)), after = rows.map(r => full(r.n));
+    try {
+      const fails = await applyAttrs(after);
+      const bad = new Set(fails.map(f => f.path));
+      const ok = rows.filter(r => !bad.has(r.x.path));
+      if (ok.length) await recordAttrs(before.filter(c => !bad.has(c.path)), after.filter(c => !bad.has(c.path)));
+      closeModal();
+      if (fails.length) modal({title:`${plural(fails.length, 'item')} couldn’t be changed`, body:fails.slice(0, 12).map(f => `${baseName(f.path)}: ${f.reason}`).join('\n') + (fails.length > 12 ? `\n…and ${fails.length - 12} more` : ''), confirm:'OK'});
+      else toast(`Changed ${plural(ok.length, 'item')}`);
+      S.cache.clear(); await refresh({keep:true});
+    } catch (e){ err(e); $w('#aGo').disabled = false; }
+  };
+  draw();
 }
 
 /* Tool 6: Find duplicates */

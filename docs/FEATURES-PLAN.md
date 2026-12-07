@@ -140,7 +140,7 @@ Total: roughly 40–45 hours.
 - [x] 8. Search inside files
 - [x] 9. Delete the undeletable
 - [x] 10. Terminal as administrator / as an identity
-- [ ] 11. Attributes and dates for many files
+- [x] 11. Attributes and dates for many files
 - [ ] 12. Workspaces
 - [ ] 13. Git status
 
@@ -245,3 +245,12 @@ Total: roughly 40–45 hours.
   folder and title; the admin terminal opened elevated ("Administrator: Windows PowerShell") after UAC. Its
   folder wasn't visible here (screen locked).
   Next: feature 11 (attributes and dates for many files).
+- 2026-12-07: feature 11 done (`src/tools/attrs.rs`). Tools → "Attributes and dates" (also right-click →
+  Tools): Read-only / Hidden / Archive each Leave / On / Off; Modified and Created each Leave / Set to / When
+  the photo was taken (EXIF DateTimeOriginal from JPEG/TIFF/raw, read as local time) / Same as the other.
+  Preview table (first 400 rows) shows old → new; Apply sends batches of 500. Dates are set through a handle
+  opened with only "write attributes", so read-only files and folders work. Undo/redo through the undo list
+  (feature 3) puts back every old attribute and both dates. Tested in the app on 1,000 files (995 .txt + 5
+  photos): applied in 0.75 s, photos got their EXIF date, Ctrl+Z restored all 1,000, Ctrl+Y and Ctrl+Z again
+  worked. 2 Rust tests (EXIF parsing, setting attributes and dates on a file, a folder and a read-only file).
+  Next: feature 12 (Workspaces).

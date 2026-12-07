@@ -8,11 +8,24 @@ A file explorer for Windows built with Rust and Tauri. The window has no Windows
 cargo run
 ```
 
-Build a fast, standalone `files.exe` (and an installer):
+Build a fast, standalone `files.exe`:
 
 ```powershell
 cargo build --release
 ```
+
+## Install on another PC
+
+Build the installer (needs `cargo install tauri-cli`):
+
+```powershell
+cargo tauri build
+```
+
+It ends up in `target/release/bundle/nsis/Files_<version>_x64-setup.exe` (about 3 MB). Copy it to the other PC and
+run it. It installs for the current user without admin rights, under `%LOCALAPPDATA%\Files`, with a Start menu
+shortcut, and can be removed from Settings → Apps. Windows 10 and 11 already have the WebView2 runtime Files needs.
+Settings, saved identities and Robocopy jobs stay on each PC.
 
 If the project lives in a synced folder (OneDrive, Dropbox), keep the build output elsewhere with a local `.cargo/config.toml` (it is git-ignored):
 

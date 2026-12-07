@@ -294,6 +294,11 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .star-badge{color:var(--t-yellow);display:inline-grid}
 .star-badge .ic{width:13px;height:13px;fill:currentColor}
 .item.ghosted{opacity:.55}
+.gbadge{display:inline-grid;place-items:center;min-width:15px;height:15px;padding:0 3px;border-radius:4px;font:700 10px/1 var(--f-mono);color:#fff}
+.g-M{background:#c98a1b}.g-A{background:#2f9e5b}.g-U{background:#3f8f6a}.g-C{background:var(--danger)}
+.gchip{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:7px;background:var(--bg);border:1px solid var(--line);font-size:12px;color:var(--fg2);cursor:pointer;white-space:nowrap}
+.gchip .ic{width:13px;height:13px}
+.gchip .gn{color:#c98a1b;font-weight:600}
 .item.sel{background:var(--sel);border-color:var(--sel-line)}
 .item.focus{outline:2px solid var(--accent);outline-offset:-2px}
 .item.cut{opacity:.42}
@@ -777,6 +782,7 @@ const ICONS = {
   print:'<path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/>',
   play:'<path d="M7 4.5l12 7.5-12 7.5z"/>', pause:'<path d="M8 5v14M16 5v14"/>',
   settings:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  branch:'<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M18 9c0 5-6 4-11.5 8.5"/>',
   layers:'<path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/><path d="m2 17.5 10 5 10-5" opacity=".5"/>',
   tab:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h7V5"/>', refresh:'<path d="M20 11a8 8 0 0 0-14.6-4.5L3 9M3 4v5h5M4 13a8 8 0 0 0 14.6 4.5L21 15M21 20v-5h-5"/>',
   pc:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>', drive:'<rect x="3" y="7" width="18" height="10" rx="2.5"/><path d="M17 12h.01M3 13h18"/>',
@@ -1159,6 +1165,7 @@ async function loadOther(){
   op.st = {...(op.st || {}), raw, error:er, rawSig:null, loading:false, sel:(op.st && op.st.sel) || new Set(), limit:1500};
   op.stale = false;
   renderOther(); renderPanes();
+  if (!er && !op.q.trim() && !op.id) gitLoad(op.loc, () => { if (otherPane() === op) renderOther(); });
 }
 function splitPane(dir = 'v', loc){
   const t = S.tabs[S.tab], cur = T();
@@ -1238,6 +1245,8 @@ async function refresh(opt = {}){
   if (my !== tok) return;
   raw.forEach(e => { if (!e.key) e.key = e.path; });
   const sig = loc + '\n' + raw.map(e => e.key + '|' + e.size + '|' + e.modified + '|' + (e.hidden ? 1 : 0)).join('\n');
+  const gitAfter = () => { if (T().loc === loc){ renderMain(); renderToolbar(); } };
+  if (!err && !q) gitLoad(loc, gitAfter);
   if (opt.quiet && opt.keep && !err && sig === S.rawSig){ S.loading = false; renderStatus(); renderNotice(); return; }
   S.rawSig = sig;
   if (isPath(loc) && !q && !err && S.tree.has(lc(loc))) S.tree.set(lc(loc), treeSort(raw.filter(e => e.dir && visibleEntry(e))));
@@ -1384,7 +1393,9 @@ function renderToolbar(){
       + chain(t.loc).map((p, i, a) => `<span class="crumb" data-loc="${esc(p)}" data-drop="${esc(p)}"><span class="cn">${esc(displayName(p))}</span></span>${i < a.length - 1 ? sep(p) : ''}`).join('');
   } else if (t.loc !== PC) html = `<span class="crumb" data-loc="${esc(t.loc)}">${t.loc.startsWith('::tag:') ? tagDot(t.loc.slice(6)) : ic(locIcon(t.loc))}<span class="cn">${esc(locName(t.loc))}</span></span>`;
   if (t.q) html += `<span class="csep">${ic('fwd')}</span><span class="crumb"><span class="cn">Search results</span></span>`;
-  $('#crumbs').innerHTML = `<div class="crumbs-in">${html}</div>`;
+  const g = isPath(t.loc) && !t.q && GIT.get(lc(t.loc));
+  const chip = g ? `<span class="crumb gchip" data-loc="${esc(g.root)}" title="Git repository ${esc(g.root)}${g.changes ? ` · ${plural(g.changes, 'changed file')}` : ''}. Click to go to its top folder.">${ic('branch')}${esc(g.detached ? 'detached HEAD' : g.branch)}${g.ahead ? ` ↑${g.ahead}` : ''}${g.behind ? ` ↓${g.behind}` : ''}${g.changes ? `<span class="gn">● ${g.changes}</span>` : ''}</span>` : '';
+  $('#crumbs').innerHTML = `<div class="crumbs-in">${html}</div>${chip}`;
   fitCrumbs();
 }
 
@@ -1460,7 +1471,7 @@ function itemAttrs(e, cls){
   const c = [cls, 'item'];
   if (S.sel.has(e.key)) c.push('sel');
   if (S.focus === e.key) c.push('focus');
-  if (e.hidden || e.system) c.push('ghosted');
+  if (e.hidden || e.system || gitOf(e) === 'I') c.push('ghosted');
   if (S.clip && S.clip.mode === 'cut' && S.clip.paths.includes(e.path)) c.push('cut');
   const drop = e.dir && !e.trashId ? ` data-drop="${esc(e.path)}"` : '';
   return `class="${c.join(' ')}" data-key="${esc(e.key)}"${drop} role="option" aria-selected="${S.sel.has(e.key)}" title="${esc(e.trashId ? e.name : e.path)}"`;
@@ -1469,7 +1480,22 @@ function itemAttrs(e, cls){
 // Shortcuts never show .lnk / .url, as in Explorer.
 const dispName = e => (!e.dir && /.(lnk|url)$/i.test(e.name)) ? e.name.replace(/.(lnk|url)$/i, '') : (!SET.showExt && !e.dir && !e.drive && ext(e.name)) ? e.name.slice(0, e.name.lastIndexOf('.')) : e.name;
 const nameHTML = e => S.renaming === e.key ? `<input class="rename" id="renameIn" value="${esc(e.name)}" spellcheck="false" aria-label="New name">` : hl(dispName(e), T().q);
-const badges = e => (S.stars[e.path] ? `<span class="star-badge">${ic('star')}</span>` : '') + tagsOf(e.path).map(tagDot).join('');
+/* Git status (FEATURES-PLAN feature 13): results per folder, filled by gitLoad() after a folder loads. */
+const GIT = new Map();
+const GIT_NAME = {C:'Conflict', M:'Changed', A:'Added', U:'New (not in Git yet)', I:'Ignored by Git'};
+const gitOf = e => { if (e.trashId || e.drive) return ''; const g = GIT.get(lc(parentOf(e.path) || '')); return g ? (g.all || g.items[e.name.toLowerCase()] || '') : ''; };
+const gitBadge = e => { const c = gitOf(e); return c && c !== 'I' ? `<span class="gbadge g-${c}" title="Git: ${GIT_NAME[c]}${e.dir ? ' (inside this folder)' : ''}">${c === 'C' ? '!' : c}</span>` : ''; };
+async function gitLoad(loc, after){
+  if (!isPath(loc) || curId() || isServer(loc) || inZip(loc)) return;
+  let st = null;
+  try { st = await invoke('git_status', {path:loc}); } catch {}
+  const k = lc(loc), old = GIT.get(k);
+  if (JSON.stringify(old || null) === JSON.stringify(st)) return;
+  if (st) GIT.set(k, st); else GIT.delete(k);
+  if (GIT.size > 40) GIT.delete(GIT.keys().next().value);
+  after();
+}
+const badges = e => gitBadge(e) + (S.stars[e.path] ? `<span class="star-badge">${ic('star')}</span>` : '') + tagsOf(e.path).map(tagDot).join('');
 
 function renderMain(){
   const t = T();

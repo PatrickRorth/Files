@@ -43,6 +43,12 @@ Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the 
 it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
 their window.
 
+## Git status
+
+In a folder that belongs to a Git repository, files show small badges: M changed, A added, U new, ! conflict.
+Ignored files are faded. The location bar shows the branch and how many files are changed; click it to go to the
+top of the repository. Needs Git to be installed.
+
 ## Workspaces
 
 Right-click the tab bar and choose "Save tabs as workspace…" to keep the open tabs, split views and identities

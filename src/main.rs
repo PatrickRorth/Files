@@ -6,6 +6,7 @@ mod archive;
 mod broker;
 mod default_fm;
 mod forcedel;
+mod gitstat;
 mod queue;
 mod identity;
 mod network;
@@ -1267,6 +1268,12 @@ async fn grep_search(app: tauri::AppHandle, jobs: tauri::State<'_, tools::jobs::
     r
 }
 
+/// Git branch and item statuses for a folder in a Git repository (None outside one, or without Git).
+#[tauri::command]
+async fn git_status(path: String) -> Res<Option<gitstat::Status>> {
+    blocking(move || Ok(gitstat::status(&path))).await
+}
+
 /// Attributes, dates and photo taken dates of these items.
 #[tauri::command]
 async fn attrs_info(paths: Vec<String>) -> Res<Vec<tools::attrs::Info>> {
@@ -1933,6 +1940,7 @@ fn main() {
             net_unmap,
             grep_search,
             attrs_info,
+            git_status,
             attrs_apply,
             open_terminal_admin,
             open_terminal_as,

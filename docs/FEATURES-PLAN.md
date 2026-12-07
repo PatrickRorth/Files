@@ -142,7 +142,7 @@ Total: roughly 40–45 hours.
 - [x] 10. Terminal as administrator / as an identity
 - [x] 11. Attributes and dates for many files
 - [x] 12. Workspaces
-- [ ] 13. Git status
+- [x] 13. Git status
 
 ## Where we stopped
 
@@ -263,3 +263,14 @@ Total: roughly 40–45 hours.
   split, closed the other tabs, reopened (2 tabs, split back), found it in the palette; after a restart it was
   listed and opened, then deleted; after another restart it stayed deleted.
   Next: feature 13 (Git status).
+- 2026-12-07: feature 13 done (`src/gitstat.rs`). When a folder has a `.git` in it or above it, Files runs
+  `git status --porcelain=v1 -z -b --ignored` (no window, `--no-optional-locks`) after the folder loads: badges
+  M changed, A added, U new, ! conflict on files, folders get the strongest status inside them, ignored items are
+  faded, and everything inside an untracked folder counts as new. The location bar shows a chip with the branch,
+  ↑ahead ↓behind and the number of changed files; click it to go to the top of the repository. It reruns on every
+  refresh (folder watcher, F5, coming back to Files), and in the second pane. 3 Rust tests (parsing, subfolders,
+  a real temporary repository). Tested in the app on a test repository: the badges matched `git status`
+  exactly (changed, staged, new, ignored folder and file, src folder with a changed file); editing a clean file
+  and adding a new one updated the badges and the count (4 → 6) within 2.5 s; after a commit in a terminal and
+  returning to Files all badges cleared and the chip showed just "main".
+  All 13 features are done.

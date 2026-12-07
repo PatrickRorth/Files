@@ -137,7 +137,7 @@ Total: roughly 40–45 hours.
 - [x] 5. ZIP as a folder
 - [x] 6. Saved Robocopy jobs and schedules
 - [x] 7. Network: servers and shares
-- [ ] 8. Search inside files
+- [x] 8. Search inside files
 - [ ] 9. Delete the undeletable
 - [ ] 10. Terminal as administrator / as an identity
 - [ ] 11. Attributes and dates for many files
@@ -217,3 +217,13 @@ Total: roughly 40–45 hours.
   Disconnect. Tested in the real app with \\localhost: listing, browsing C$, Up, mapping Z: and disconnecting.
   Not tested here: an identity (none saved on this PC) and a real NAS.
   Next: feature 8 (search inside files).
+- 2026-12-07: feature 8 done (`src/tools/grep.rs`, "Search inside files" in `ui/index.html`). The doc button in
+  the search box (or Ctrl+Shift+F) switches to searching inside files; it runs on Enter. Filters: type (all
+  text, text and data, Word/Excel/PowerPoint/OpenDocument, logs incl. rotated app.log.1, scripts and code),
+  size, modified date, match case. Rust walks the folder with 4 reader threads, reads UTF-8, UTF-16 and ANSI
+  (cp1252) text and the text inside .docx/.xlsx/.pptx/.odt, skips binaries and files over 25 MB (60 MB for
+  documents) and node_modules/.git; hits stream into the list in batches with the matching line and line number
+  under the name, "N matching lines", Stop and a summary. Not in identity tabs. Tested: unit tests (decoding,
+  Word XML, 301 streamed hits, scripts filter, cancel) and in the real app on 20 001 files: results while
+  searching, 221 hits in 7.5 s cold / 0.4 s warm, scripts filter 120, Stop at 3 854 files, a .docx with æøå.
+  Next: feature 9 (delete the undeletable).

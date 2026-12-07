@@ -215,6 +215,17 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .seg{display:flex;border:1px solid var(--line2);border-radius:8px;padding:2px;gap:2px;background:var(--side)}
 .seg button{width:28px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--fg2)}
 .seg button.on{background:var(--raise);color:var(--fg);box-shadow:0 1px 2px rgb(0 0 0 / .12), 0 0 0 1px var(--line2)}
+.search .sgrep{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:26px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--fg3)}
+.search .sgrep:hover{background:var(--hover);color:var(--fg)}
+.search .sgrep.on{background:var(--accent-soft);color:var(--accent)}
+.search input{padding-right:34px !important}
+.grepbar{display:flex;gap:8px;align-items:center;padding:0 18px 10px;font-size:12.5px;color:var(--fg2);flex:none;flex-wrap:wrap}
+.grepbar b{color:var(--fg);font-weight:600}
+.grepbar select{height:26px;border:1px solid var(--line);border-radius:7px;background:var(--side);color:var(--fg);padding:0 6px;font:inherit}
+.grepbar label{display:flex;align-items:center;gap:5px}
+.lname .tx .snip{display:block;font-weight:400;font-size:11.5px;color:var(--fg3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lrow.has-snip{height:44px}
+.lname .tx:has(.snip){line-height:1.25}
 .notice{display:flex;gap:8px;align-items:center;padding:0 18px 10px;color:var(--fg2);font-size:12.5px;flex:none;flex-wrap:wrap}
 .spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--line2);border-top-color:var(--accent);animation:spin .7s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -672,12 +683,13 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
       </div>
       <div class="crumbs" id="crumbs" title="Click empty space to type a path (Ctrl+L)"></div>
       <button class="idbtn" id="bIdent" aria-label="Account used by this tab"></button>
-      <label class="search"><span id="sIcon"></span><input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search"></label>
+      <label class="search"><span id="sIcon"></span><input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search"><button type="button" class="sgrep" id="sGrep" title="Search inside files (Ctrl+Shift+F)" aria-label="Search inside files" aria-pressed="false"></button></label>
       <button class="iconbtn" id="bTools" title="Tools" aria-label="Tools"></button>
       <button class="iconbtn" id="bSplit" title="Split view (Ctrl+Shift+S)" aria-label="Split view"></button>
       <button class="iconbtn" id="bPreview" title="Inspector (Alt+P)" aria-label="Toggle inspector"></button>
     </div>
     <div class="lochead" id="lochead"></div>
+    <div class="grepbar" id="grepbar" hidden></div>
     <div class="notice" id="notice" hidden></div>
     <div class="panes" id="panes">
       <div class="pslot" id="slot0" data-pane="0"><div class="phead"></div><div class="pbody"><div class="main" id="main" tabindex="0" aria-label="Files"></div><div class="main snap" aria-hidden="true"></div></div></div>
@@ -829,7 +841,7 @@ function normalizeTyped(v){
 const S = {view:'grid', sort:{k:'name', d:1}, preview:innerWidth > 1080, hidden:false, tabs:[], tab:0,
   sel:new Set(), anchor:null, focus:null, renaming:null, clip:null, places:[], drives:[], pins:[], stars:{}, tags:{}, recent:[],
   raw:[], loading:false, error:null, limit:1500, cache:new Map(), sizes:new Map(), busy:null, typeBuf:'', typeT:0,
-  servers:[], expanded:new Set(), tree:new Map(), treeLoading:new Set(), watching:undefined, ids:[], me:''};
+  servers:[], grepOn:false, expanded:new Set(), tree:new Map(), treeLoading:new Set(), watching:undefined, ids:[], me:''};
 // Each pane keeps its own view (icons, details, columns); new panes start with the one chosen last.
 const newTab = (loc = PC, id = '', view = S.view) => ({loc, hist:[loc], i:0, q:'', id, view});
 // A tab holds one or two panes (split view). T() is the pane that has focus; everything that
@@ -1200,6 +1212,8 @@ async function refresh(opt = {}){
   S.loading = true;
   if (!opt.keep){ S.sel.clear(); S.focus = null; S.anchor = null; S.renaming = null; }
   if (!opt.quiet) renderLoading();
+  if (G.job && !(G.loc === loc && G.q === q && opt.keep && S.grepOn)) grepStop();
+  if (q && S.grepOn && isPath(loc) && !isServer(loc)) return grepRun(t, loc, q, my, opt);
   let raw = [], err = null;
   try { raw = await listLoc(loc, q); } catch (e){ err = String((e && e.message) || e); }
   if (my !== tok) return;
@@ -1341,7 +1355,7 @@ function renderToolbar(){
   b.title = id ? `This tab opens network folders as ${id.name} (${qual(id)}). Click to change.` : `This tab uses your own account${S.me ? ` (${S.me})` : ''}. Click to use a saved identity.`;
   const s = $('#search');
   if (document.activeElement !== s) s.value = t.q;
-  s.placeholder = isPath(t.loc) ? `Search ${displayName(t.loc)}` : `Search ${locName(t.loc)}`;
+  s.placeholder = S.grepOn && isPath(t.loc) ? `Search inside files in ${displayName(t.loc)} (Enter)` : isPath(t.loc) ? `Search ${displayName(t.loc)}` : `Search ${locName(t.loc)}`;
   if (editingPath) return;
   // Each chevron lists the folders inside the crumb before it, like Explorer.
   const sep = p => `<span class="csep" data-sub="${esc(p)}" title="Folders in ${esc(locName(p))}">${ic('fwd')}</span>`;
@@ -1412,6 +1426,7 @@ function renderNotice(){
   const t = T(), el = $('#notice');
   let html = '';
   if (S.busy) html = `<span class="spin"></span><span>${esc(S.busy)}</span>`;
+  else if (G.loc && t.q && G.q === t.q.trim() && samePath(G.loc, t.loc)) html = grepNotice();
   else if (S.loading && t.q) html = `<span class="spin"></span><span>Searching ${esc(displayName(t.loc))} and its subfolders…</span>`;
   else if (S.loading) html = `<span class="spin"></span><span>Loading…</span>`;
   else if (t.q && isPath(t.loc)){
@@ -1456,8 +1471,8 @@ function renderMain(){
     const trash = t.loc === TRASH;
     main.innerHTML = `<div class="list${where ? ' wide' : ''}" role="listbox" aria-multiselectable="true">
       <div class="lrow lhead">${sh('name', 'Name')}<span class="c-a">${where ? (trash ? 'Original location' : 'Folder') : sh('kind', 'Type')}</span><span class="c-b">${sh('modified', trash ? 'Deleted' : 'Modified')}</span><span style="display:flex">${trash ? '' : sh('size', 'Size', 1)}</span><span></span></div>
-      ${shown.map(e => `<div ${itemAttrs(e, 'lrow')}>
-        <div class="lname"><span class="sg">${glyph(e)}</span><span class="tx">${nameHTML(e)}</span></div>
+      ${shown.map(e => `<div ${itemAttrs(e, e.line !== undefined ? 'lrow has-snip' : 'lrow')}>
+        <div class="lname"><span class="sg">${glyph(e)}</span><span class="tx">${nameHTML(e)}${e.line !== undefined ? `<span class="snip" title="${esc(e.line)}">${e.lineNo}: ${hl(e.line, t.q)}${e.count > 1 ? ` · ${plural(e.count, 'matching line')}` : ''}</span>` : ''}</span></div>
         <span class="lcell c-a" title="${esc(where ? (e.original || parentOf(e.path) || '') : '')}">${esc(where ? (e.original || parentOf(e.path) || '') : KIND_LABEL[kindOf(e)])}</span>
         <span class="lcell c-b">${fmtRel(e.modified)}</span>
         <span class="lcell r">${e.dir || trash ? '' : fmtSize(e.size)}</span>
@@ -3152,6 +3167,70 @@ function openRobocopy(ctx = {}){
   ($w('#rbDest').value ? $w('#rbGo') : $w('#rbDest')).focus();
 }
 
+/* ---------- Search inside files ---------- */
+// The doc button in the search box switches between searching names (as you type) and searching inside
+// files (on Enter). Rust walks the folder with several readers and streams hits as `grep-hits` events.
+const G = {job:0, loc:'', q:'', scanned:0, folder:'', sum:null, running:false, f:{kind:'', size:'', days:'', caseSensitive:false}};
+const GREP_SIZES = {'':[0, 0], small:[0, 100 * 1024], mb:[0, 1024 * 1024], ten:[0, 10 * 1024 * 1024], big:[1024 * 1024, 0]};
+if (TAURI && TAURI.event) TAURI.event.listen('grep-hits', ev => {
+  if (ev.payload.job !== G.job) return;
+  const t = T(); if (!(t.q && samePath(t.loc, G.loc))) return;
+  ev.payload.hits.forEach(h => { h.key = h.path; S.raw.push(h); });
+  grepPaint();
+});
+let grepT = 0;
+function grepPaint(){ if (grepT) return; grepT = setTimeout(() => { grepT = 0; render(); }, 150); }
+function grepToggle(focus){
+  S.grepOn = focus ? true : !S.grepOn;
+  $('#sGrep').classList.toggle('on', S.grepOn); $('#sGrep').setAttribute('aria-pressed', S.grepOn);
+  renderToolbar();
+  renderGrepbar();
+  if (!S.grepOn){ grepStop(); const t = T(); if (t.q){ refresh(); } }
+  sIn.focus(); sIn.select();
+}
+function renderGrepbar(){
+  const b = $('#grepbar');
+  b.hidden = !S.grepOn;
+  if (!S.grepOn) return;
+  const sel = (id, opts, v) => `<select id="${id}">${opts.map(([k, l]) => `<option value="${k}"${k === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  b.innerHTML = `<b>Search inside files</b>
+    ${sel('gKind', [['', 'All text files'], ['text', 'Text and data'], ['docs', 'Word, Excel, PowerPoint'], ['logs', 'Logs'], ['scripts', 'Scripts and code']], G.f.kind)}
+    ${sel('gSize', [['', 'Any size'], ['small', 'Under 100 KB'], ['mb', 'Under 1 MB'], ['ten', 'Under 10 MB'], ['big', 'Over 1 MB']], G.f.size)}
+    ${sel('gDays', [['', 'Modified any time'], ['1', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['365', 'Last year']], G.f.days)}
+    <label><input type="checkbox" id="gCase"${G.f.caseSensitive ? ' checked' : ''}>Match case</label>
+    <span class="thint">Type in the search box and press Enter. Skips programs, pictures and files over 25 MB.</span>`;
+  b.querySelectorAll('select, input').forEach(el => el.onchange = () => {
+    G.f = {kind:$('#gKind').value, size:$('#gSize').value, days:$('#gDays').value, caseSensitive:$('#gCase').checked};
+    const t = T(); if (t.q) refresh();
+  });
+}
+function grepStop(){ if (G.job && G.running) invoke('tool_cancel', {job:G.job}).catch(() => {}); }
+async function grepRun(t, loc, q, my, opt){
+  if (curId()){ S.raw = []; S.error = 'Search inside files isn’t available in a tab that uses a saved identity. Open the folder in a normal tab.'; S.loading = false; render(); return; }
+  const job = newJob();
+  Object.assign(G, {job, loc, q, scanned:0, folder:'', sum:null, running:true});
+  S.raw = []; S.rawSig = null; S.error = null; S.loading = true; S.limit = 1500;
+  if (S.watching){ S.watching = null; invoke('watch_dir', {path:null}).catch(() => {}); }
+  render();
+  toolJobs.set(job, p => { if (G.job !== job) return; G.scanned = p.done; G.folder = p.label; renderNotice(); });
+  const [minSize, maxSize] = GREP_SIZES[G.f.size] || [0, 0];
+  const options = {root:loc, query:q, caseSensitive:G.f.caseSensitive, kind:G.f.kind, minSize, maxSize, modifiedAfter:G.f.days ? Date.now() - +G.f.days * DAY : 0, showHidden:S.hidden};
+  try { const sum = await invoke('grep_search', {options, job}); if (G.job === job) G.sum = sum; }
+  catch (e){ if (G.job === job && my === tok) S.error = String((e && e.message) || e); }
+  finally {
+    toolJobs.delete(job);
+    if (G.job === job){ G.running = false; clearTimeout(grepT); grepT = 0; if (my === tok){ S.loading = false; render(); } }
+  }
+}
+function grepNotice(){
+  const where = esc(displayName(G.loc));
+  if (G.running) return `<span class="spin"></span><span>Searching inside files in ${where}… ${G.scanned.toLocaleString()} read · ${plural(S.raw.length, 'match', 'matches')}</span><span class="thint" title="${esc(G.folder)}" style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(G.folder)}</span><button class="btn sm" data-act="grep-stop">Stop</button>`;
+  const s = G.sum;
+  if (!s) return `<button class="btn sm" data-act="clear-search">Clear search</button>`;
+  const head = s.cancelled ? 'Stopped.' : s.limited ? `Showing the first ${s.matched.toLocaleString()} files. Narrow the search to see the rest.` : 'Done.';
+  return `<span>${head} Found in ${plural(s.matched, 'file')} · read ${s.scanned.toLocaleString()} in ${(s.ms / 1000).toFixed(1)} s${s.skipped ? ` · ${plural(s.skipped, 'file')} skipped (programs, pictures or too big)` : ''}</span><button class="btn sm" data-act="clear-search">Clear search</button>`;
+}
+
 /* ---------- Network: map a share to a drive letter ---------- */
 function openAsIdentity(loc, id){
   if (!identOf(id)) return;
@@ -3727,7 +3806,8 @@ function act(name, arg, el){
       break;
     }
     case 'fold': { const c = SET.collapsed; SET.collapsed = c.includes(arg) ? c.filter(x => x !== arg) : [...c, arg]; persist(); renderSide(); break; }
-    case 'clear-search': T().q = ''; $('#search').value = ''; refresh(); break;
+    case 'grep-stop': grepStop(); break;
+    case 'clear-search': grepStop(); T().q = ''; $('#search').value = ''; refresh(); break;
     case 'refresh': refresh({keep:true}); break;
     case 'up': goUp(); break;
     case 'more': S.limit = Infinity; render(); break;
@@ -3761,7 +3841,7 @@ syncMax();
 /* ---------- Events ---------- */
 $('#bSettings').innerHTML = ic('settings'); $('#bSettings').onclick = openSettings;
 $('#bMenu').innerHTML = ic('menu'); $('#bBack').innerHTML = ic('back'); $('#bFwd').innerHTML = ic('fwd'); $('#bUp').innerHTML = ic('up');
-$('#bRefresh').innerHTML = ic('refresh'); $('#sIcon').innerHTML = ic('search'); $('#bPreview').innerHTML = ic('panel');
+$('#bRefresh').innerHTML = ic('refresh'); $('#sIcon').innerHTML = ic('search'); $('#sGrep').innerHTML = ic('doc'); $('#bPreview').innerHTML = ic('panel');
 $('#bBack').onclick = () => histStep(-1); $('#bFwd').onclick = () => histStep(1); $('#bUp').onclick = goUp;
 $('#bRefresh').onclick = () => { S.cache.clear(); refresh({keep:true}); };
 $('#bPreview').onclick = () => act('preview');
@@ -3825,12 +3905,15 @@ $('#side').addEventListener('contextmenu', e => {
 
 // Search
 const sIn = $('#search'); let sT = 0;
+$('#sGrep').onclick = e => { e.preventDefault(); grepToggle(); };
 sIn.addEventListener('input', () => {
   clearTimeout(sT);
+  if (S.grepOn && isPath(T().loc)) return;
   sT = setTimeout(() => { const t = T(); t.q = sIn.value; main.scrollTop = 0; refresh(); }, isPath(T().loc) ? 350 : 80);
 });
 sIn.addEventListener('keydown', e => {
-  if (e.key === 'Escape'){ clearTimeout(sT); sIn.value = ''; T().q = ''; refresh(); main.focus(); }
+  if (e.key === 'Escape'){ clearTimeout(sT); grepStop(); sIn.value = ''; T().q = ''; refresh(); main.focus(); }
+  if (e.key === 'Enter' && S.grepOn && isPath(T().loc)){ clearTimeout(sT); const t = T(); t.q = sIn.value; main.scrollTop = 0; refresh(); return; }
   if (e.key === 'Enter'){ clearTimeout(sT); const t = T(); if (t.q !== sIn.value){ t.q = sIn.value; refresh(); } else if (ITEMS.length){ selectKeys([ITEMS[0].key]); main.focus(); } }
   if (e.key === 'ArrowDown' && ITEMS.length){ e.preventDefault(); selectKeys([ITEMS[0].key]); main.focus(); }
 });
@@ -4046,6 +4129,7 @@ document.addEventListener('keydown', e => {
   if (ctrl && k.toLowerCase() === 'k'){ e.preventDefault(); openPalette(); return; }
   if (ctrl && k === ','){ e.preventDefault(); openSettings(); return; }
   if ((ctrl && k.toLowerCase() === 'l') || (e.altKey && k.toLowerCase() === 'd')){ e.preventDefault(); editPath(); return; }
+  if (ctrl && e.shiftKey && k.toLowerCase() === 'f'){ e.preventDefault(); grepToggle(true); return; }
   if (ctrl && k.toLowerCase() === 'f'){ e.preventDefault(); sIn.focus(); sIn.select(); return; }
   if (ctrl && k.toLowerCase() === 't'){ e.preventDefault(); act('newtab'); return; }
   if (ctrl && k.toLowerCase() === 'w'){ e.preventDefault(); if (S.tabs.length > 1) act('closetab', S.tab); else appWin && appWin.close(); return; }

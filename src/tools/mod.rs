@@ -3,6 +3,7 @@
 pub mod acl;
 pub mod compare;
 pub mod dupes;
+pub mod grep;
 pub mod hash;
 pub mod image;
 pub mod jobs;

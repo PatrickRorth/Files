@@ -43,6 +43,12 @@ Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the 
 it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
 their window.
 
+## Search inside files
+
+Click the document button in the search box (or press Ctrl+Shift+F), type a word and press Enter. Files reads
+the text files, logs, scripts and Word/Excel/PowerPoint documents in the folder and its subfolders and shows each
+match with its line while it searches; filter by type, size and date, or Stop at any time.
+
 ## Network
 
 Type `\\server` in the address bar to see its shares as folders; servers you've opened stay in the sidebar under
@@ -94,6 +100,7 @@ How they are built, and the progress log, is in [docs/TOOLS-PLAN.md](docs/TOOLS-
 | Ctrl+L | Type a path |
 | Ctrl+K | Go to anything |
 | Ctrl+F | Search this folder and its subfolders |
+| Ctrl+Shift+F | Search inside files |
 | Ctrl+T / Ctrl+W / Ctrl+Tab | New tab / close tab / next tab |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
 | Ctrl+D | Duplicate |

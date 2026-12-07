@@ -1211,6 +1211,30 @@ async fn tool_acl(path: String) -> Res<tools::acl::Acl> {
     blocking(move || tools::acl::read(&path)).await
 }
 
+/// Search inside files. Hits arrive as `grep-hits` events ({job, hits}), progress as `tool-progress`;
+/// `tool_cancel` stops it.
+#[tauri::command]
+async fn grep_search(app: tauri::AppHandle, jobs: tauri::State<'_, tools::jobs::Jobs>, options: tools::grep::Options, job: u64) -> Res<tools::grep::Summary> {
+    let jobs = jobs.inner().clone();
+    let flag = jobs.start(job);
+    let r = blocking(move || {
+        use tauri::Emitter;
+        let app2 = app.clone();
+        let mut rep = tools::jobs::Reporter::new(Some(app), job);
+        tools::grep::search(
+            &options,
+            &flag,
+            &mut |n, folder| rep.report(n, 0, folder),
+            &mut |hits| {
+                let _ = app2.emit("grep-hits", json!({"job": job, "hits": hits}));
+            },
+        )
+    })
+    .await;
+    jobs.finish(job);
+    r
+}
+
 /// Saved Robocopy jobs, with the next scheduled run.
 #[tauri::command]
 async fn robojobs_list() -> Res<Vec<tools::robojobs::SavedJob>> {
@@ -1863,6 +1887,7 @@ fn main() {
             net_free_letters,
             net_map,
             net_unmap,
+            grep_search,
             robojobs_list,
             robojobs_save,
             robojobs_delete,

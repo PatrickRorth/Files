@@ -43,6 +43,12 @@ Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the 
 it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
 their window.
 
+## Terminal as administrator or as an identity
+
+Right-click a folder for "Open Terminal as administrator" (Windows asks first). In a tab with a saved identity,
+"Open PowerShell as <identity>" opens PowerShell in that folder with the identity's network access, the same way
+the tab works.
+
 ## Delete the undeletable
 
 Delete permanently (Shift+Del) also removes what Windows' own delete refuses: very long paths, names ending in

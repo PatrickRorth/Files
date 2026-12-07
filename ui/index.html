@@ -1617,7 +1617,7 @@ function folderInfo(e, isCurrent){
     <div><h2 class="pv-name">${esc(e.name)}</h2><div class="pv-kind">${d ? 'Drive' : isCurrent ? 'This folder' : 'File folder'}</div></div>
     ${d && d.total ? `<div class="pv-sec"><div class="bar${(1 - d.free / d.total) > .9 ? ' full' : ''}" style="height:8px"><i style="width:${((1 - d.free / d.total) * 100).toFixed(1)}%"></i></div><div class="pv-kind">${fmtSize(d.total - d.free)} used · ${fmtSize(d.free)} free of ${fmtSize(d.total)}</div></div>` : ''}
     <div class="pv-actions">
-      ${isCurrent ? `<button class="btn sm" data-act="terminal" data-arg="${esc(e.path)}">${ic('terminal')}Open in Terminal</button>` : `<button class="btn sm primary" data-act="open-sel">${ic('open')}Open</button><button class="btn sm" data-act="star-sel">${ic('star')}${S.stars[e.path] ? 'Unstar' : 'Star'}</button>`}
+      ${isCurrent ? `<button class="btn sm" data-act="terminal" data-arg="${esc(e.path)}">${ic('terminal')}${esc(termLabel())}</button>` : `<button class="btn sm primary" data-act="open-sel">${ic('open')}Open</button><button class="btn sm" data-act="star-sel">${ic('star')}${S.stars[e.path] ? 'Unstar' : 'Star'}</button>`}
       ${d ? '' : `<button class="btn sm" data-act="calc-size" data-arg="${esc(e.path)}">${ic('size')}${sz ? 'Recalculate size' : 'Calculate size'}</button>`}
     </div>
     ${isCurrent || d ? '' : tagPicker([e])}
@@ -1950,7 +1950,16 @@ async function calcSize(path){
   catch (e){ S.sizes.delete(lc(path)); err(e); }
   renderPreview();
 }
-function openTerminal(p){ if (curId()) return notAsIdent('Open in Terminal'); invoke('open_terminal', {path:p}).catch(err); }
+// In a tab with a saved identity the terminal is PowerShell with that identity's network access.
+function openTerminal(p){
+  const id = curId();
+  if (!id) return invoke('open_terminal', {path:p}).catch(err);
+  const x = identOf(id);
+  invoke('open_terminal_as', {path:p, identity:id}).then(() => toast(`Opened PowerShell as ${x ? x.name : 'the identity'}`)).catch(err);
+}
+function openTerminalAdmin(p){ invoke('open_terminal_admin', {path:p}).then(ok => { if (!ok) toast('The terminal wasn’t opened: Windows didn’t get administrator permission.'); }).catch(err); }
+const termLabel = () => { const x = curId() && identOf(curId()); return x ? `Open PowerShell as ${x.name}` : 'Open in Terminal'; };
+const termItems = p => [{label:termLabel(), icon:'terminal', run:() => openTerminal(p)}, {label:'Open Terminal as administrator', icon:'shield', run:() => openTerminalAdmin(p)}];
 function newTabAt(loc){ S.tabs.push(mkTab(loc, curId())); S.tab = S.tabs.length - 1; track(loc); persist(); refresh(); }
 
 /* ---------- Menus ---------- */
@@ -2130,7 +2139,7 @@ function buildItemMenu(es, sh){
     }
     g.open.forEach(s => { const it = shellItem(s, iconFor(s.label, 'open')); if (it) items.push(it); });
     if (one.dir && isPath(one.path)) items.push({label:otherPane() ? 'Open in other pane' : 'Open in split view', icon:'columns', run:() => openInOther(one.path)});
-    if (one.dir) items.push({label:'Open in new tab', icon:'tab', run:() => newTabAt(one.path)}, {label:'Open in Terminal', icon:'terminal', run:() => openTerminal(one.path)});
+    if (one.dir) items.push({label:'Open in new tab', icon:'tab', run:() => newTabAt(one.path)}, ...(isServer(one.path) ? [] : termItems(one.path)));
     if (one.dir && isShare(one.path)) items.push({label:'Map as drive letter…', icon:'drive', run:() => mapDrive(one.path)});
     if (one.drive && one.drive.remote) items.push({label:`Disconnect ${one.drive.letter}:`, icon:'x', run:() => unmapDrive(one.drive)});
     if (!one.drive) items.push({label:'Show in File Explorer', icon:'folder', run:() => showInExplorer(one.path)});
@@ -2189,7 +2198,7 @@ function buildBgMenu(dest, clip, sh){
     {label:'Refresh', icon:'refresh', kbd:'F5', run:() => refresh({keep:true})},
     {label:S.hidden ? 'Hide hidden items' : 'Show hidden items', icon:'eye', kbd:'Ctrl+H', run:() => act('hidden')}, '-');
   if (dest){
-    items.push({label:'Open in Terminal', icon:'terminal', run:() => openTerminal(dest)}, {label:'Open in File Explorer', icon:'folder', run:() => invoke('open_in_explorer', {path:dest}).catch(err)});
+    items.push(...termItems(dest), {label:'Open in File Explorer', icon:'folder', run:() => invoke('open_in_explorer', {path:dest}).catch(err)});
     g.open.forEach(s => { const it = shellItem(s, iconFor(s.label, 'open')); if (it) items.push(it); });
     items.push({label:'Copy path', icon:'link', run:() => copyText(dest, 'Path copied')},
       {label:S.pins.some(p => samePath(p, dest)) ? 'Remove from Favorites' : 'Add to Favorites', icon:'pin', run:() => pinToggle(dest)}, '-',
@@ -3758,7 +3767,8 @@ function commands(){
     {label:'New tab', icon:'tab', kbd:'Ctrl+T', run:() => act('newtab')},
     {label:'New window', icon:'open', kbd:'Ctrl+N', run:() => invoke('new_window').catch(err)},
     {label:'Open in File Explorer', icon:'folder', run:() => invoke('open_in_explorer', {path:dest}).catch(err), ok:!!dest},
-    {label:'Open in Terminal', icon:'terminal', run:() => openTerminal(dest), ok:!!dest},
+    {label:termLabel(), icon:'terminal', run:() => openTerminal(dest), ok:!!dest},
+    {label:'Open Terminal as administrator', icon:'shield', run:() => openTerminalAdmin(dest), ok:!!dest},
     {label:'Go to This PC', icon:'pc', run:() => go(PC)},
     {label:'Go to Recycle Bin', icon:'trash', run:() => go(TRASH)},
     {label:'Go to Starred', icon:'star', run:() => go(STARRED)},
@@ -3928,7 +3938,7 @@ $('#side').addEventListener('contextmenu', e => {
     {label:'Copy path', icon:'link', run:() => copyText(loc, 'Path copied')}, '-',
     {label:'Remove from Network', icon:'x', run:() => { S.servers = S.servers.filter(x => !samePath(x, loc)); persist(); renderSide(); }}]));
   const nd = S.drives.find(d => d.remote && samePath(d.path, loc));
-  showMenu(e.clientX, e.clientY, [...(nd ? [{label:`Disconnect ${nd.letter}:`, icon:'x', run:() => unmapDrive(nd)}, '-'] : []),{label:'Open', icon:'open', run:() => go(loc)}, {label:'Open in new tab', icon:'tab', run:() => newTabAt(loc)}, {label:'Open in Terminal', icon:'terminal', run:() => openTerminal(loc)}, {label:'Copy path', icon:'link', run:() => copyText(loc, 'Path copied')},
+  showMenu(e.clientX, e.clientY, [...(nd ? [{label:`Disconnect ${nd.letter}:`, icon:'x', run:() => unmapDrive(nd)}, '-'] : []),{label:'Open', icon:'open', run:() => go(loc)}, {label:'Open in new tab', icon:'tab', run:() => newTabAt(loc)}, ...termItems(loc), {label:'Copy path', icon:'link', run:() => copyText(loc, 'Path copied')},
     ...(place || isRoot(loc) ? [] : ['-', {label:pinned ? 'Remove from Favorites' : 'Add to Favorites', icon:'pin', run:() => pinToggle(loc)}])]);
 });
 

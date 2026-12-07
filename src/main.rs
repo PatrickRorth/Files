@@ -10,6 +10,7 @@ mod queue;
 mod identity;
 mod network;
 mod shell;
+mod terminal;
 mod tools;
 
 use broker::Brokers;
@@ -598,6 +599,23 @@ fn open_terminal(path: String) -> Res<()> {
         let _ = path;
         Err("Opening a terminal is only supported on Windows.".into())
     }
+}
+
+/// Terminal in `path` as administrator (UAC). False when you said no.
+#[tauri::command]
+async fn open_terminal_admin(path: String) -> Res<bool> {
+    blocking(move || terminal::as_admin(&path)).await
+}
+
+/// PowerShell in `path` with a saved identity's network credentials.
+#[tauri::command]
+async fn open_terminal_as(path: String, identity: String) -> Res<()> {
+    blocking(move || {
+        let who = identity::find(&identity).ok_or("That identity was removed.")?;
+        let (_, password) = identity::vault::read(&identity::target(&identity))?;
+        terminal::as_identity(&path, &who.qualified(), &password, &who.name)
+    })
+    .await
 }
 
 /* ---------- changing files ---------- */
@@ -1902,6 +1920,8 @@ fn main() {
             net_map,
             net_unmap,
             grep_search,
+            open_terminal_admin,
+            open_terminal_as,
             delete_force,
             robojobs_list,
             robojobs_save,

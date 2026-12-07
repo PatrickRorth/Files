@@ -184,7 +184,7 @@ fn ps_str(s: &str) -> String {
 }
 
 /// Base64 of the script as UTF-16, for `powershell -EncodedCommand` (no quoting, no environment needed).
-fn encode_command(script: &str) -> String {
+pub(crate) fn encode_command(script: &str) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut out = String::new();

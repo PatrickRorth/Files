@@ -139,7 +139,7 @@ Total: roughly 40–45 hours.
 - [x] 7. Network: servers and shares
 - [x] 8. Search inside files
 - [x] 9. Delete the undeletable
-- [ ] 10. Terminal as administrator / as an identity
+- [x] 10. Terminal as administrator / as an identity
 - [ ] 11. Attributes and dates for many files
 - [ ] 12. Workspaces
 - [ ] 13. Git status
@@ -236,3 +236,12 @@ Total: roughly 40–45 hours.
   with all cases, and in the real app on a folder with a 475-character path, a read-only system file, `dot.`,
   `space ` and a file locked by PowerShell (Who is using this? found it; Try again deleted it once closed).
   Next: feature 10 (terminal as administrator / as an identity).
+- 2026-12-07: feature 10 done (`src/terminal.rs`). Folder, background, sidebar and palette menus have "Open
+  Terminal as administrator" (ShellExecute runas: Windows Terminal `-d <folder>`, else PowerShell with
+  Set-Location; saying No to UAC just shows a note). In a tab with a saved identity "Open in Terminal" becomes
+  "Open PowerShell as <identity>": CreateProcessWithLogonW with LOGON_NETCREDENTIALS_ONLY (like runas /netonly
+  and the identity tabs: network as the identity, local files as you), title "PowerShell as <name> (<user>)",
+  started in the folder. Tested: the identity PowerShell started with logon type 9 (NewCredentials), the right
+  folder and title; the admin terminal opened elevated ("Administrator: Windows PowerShell") after UAC. Its
+  folder wasn't visible here (screen locked).
+  Next: feature 11 (attributes and dates for many files).

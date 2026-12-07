@@ -797,12 +797,14 @@ const S = {view:'grid', sort:{k:'name', d:1}, preview:innerWidth > 1080, hidden:
   sel:new Set(), anchor:null, focus:null, renaming:null, clip:null, places:[], drives:[], pins:[], stars:{}, tags:{}, recent:[],
   raw:[], loading:false, error:null, limit:1500, cache:new Map(), sizes:new Map(), busy:null, typeBuf:'', typeT:0,
   expanded:new Set(), tree:new Map(), treeLoading:new Set(), watching:undefined, ids:[], me:''};
-const newTab = (loc = PC, id = '') => ({loc, hist:[loc], i:0, q:'', id});
+// Each pane keeps its own view (icons, details, columns); new panes start with the one chosen last.
+const newTab = (loc = PC, id = '', view = S.view) => ({loc, hist:[loc], i:0, q:'', id, view});
 // A tab holds one or two panes (split view). T() is the pane that has focus; everything that
 // works on "the current folder" works on that pane.
 const mkTab = (loc = PC, id = '') => ({panes:[newTab(loc, id)], active:0, split:null, ratio:0.5});
 const T = () => { const t = S.tabs[S.tab]; return t.panes[t.active] || t.panes[0]; };
 const allPanes = () => S.tabs.flatMap(t => t.panes);
+const VIEW = () => (S.tabs[S.tab] && T().view) || S.view;
 
 /* ---------- Saved identities (another Windows/domain account per tab) ---------- */
 const ID_COLORS = ['blue', 'purple', 'green', 'orange', 'red', 'yellow'];
@@ -887,7 +889,7 @@ function applySettings(){
 function persist(){
   try {
     localStorage.setItem(KEY, JSON.stringify({settings:SET, view:S.view, sort:S.sort, preview:S.preview, hidden:S.hidden, pins:S.pins,
-      stars:S.stars, tags:S.tags, recent:S.recent.slice(0, 30), tabs:S.tabs.map(t => t.panes[0].loc), tabIds:S.tabs.map(t => t.panes[0].id || ''), tabSplits:S.tabs.map(t => t.split && t.panes[1] ? {split:t.split, ratio:t.ratio, active:t.active, loc:t.panes[1].loc, id:t.panes[1].id || ''} : null), tab:S.tab, expanded:[...S.expanded].slice(0, 200)}));
+      stars:S.stars, tags:S.tags, recent:S.recent.slice(0, 30), tabs:S.tabs.map(t => t.panes[0].loc), tabIds:S.tabs.map(t => t.panes[0].id || ''), tabViews:S.tabs.map(t => t.panes[0].view || S.view), tabSplits:S.tabs.map(t => t.split && t.panes[1] ? {split:t.split, ratio:t.ratio, active:t.active, loc:t.panes[1].loc, id:t.panes[1].id || '', view:t.panes[1].view || S.view} : null), tab:S.tab, expanded:[...S.expanded].slice(0, 200)}));
   } catch {}
 }
 function restore(){
@@ -903,9 +905,11 @@ function restore(){
     S.hidden = !!d.hidden; S.pins = d.pins || []; S.stars = d.stars || {}; S.tags = d.tags || {}; S.recent = d.recent || [];
     if (Array.isArray(d.tabs) && d.tabs.length){ S.tabs = d.tabs.filter(l => typeof l === 'string').map((l, i) => {
       const t = mkTab(l, (Array.isArray(d.tabIds) && typeof d.tabIds[i] === 'string') ? d.tabIds[i] : '');
+      const okView = v => ['grid','list','columns'].includes(v);
+      if (Array.isArray(d.tabViews) && okView(d.tabViews[i])) t.panes[0].view = d.tabViews[i];
       const sp = Array.isArray(d.tabSplits) && d.tabSplits[i];
       if (sp && typeof sp.loc === 'string' && (sp.split === 'v' || sp.split === 'h')){
-        t.panes[1] = newTab(sp.loc, typeof sp.id === 'string' ? sp.id : ''); t.split = sp.split;
+        t.panes[1] = newTab(sp.loc, typeof sp.id === 'string' ? sp.id : '', okView(sp.view) ? sp.view : S.view); t.split = sp.split;
         t.ratio = Math.max(.15, Math.min(.85, +sp.ratio || .5)); t.active = sp.active === 1 ? 1 : 0;
       }
       return t;
@@ -1350,9 +1354,9 @@ function renderHead(){
       ${t.loc === TRASH && !t.q ? `<button class="btn sm" data-act="empty-trash" ${ITEMS.length ? '' : 'disabled'}>${ic('trash')}Empty Recycle Bin</button>` : ''}
       ${t.loc === PC && !t.q ? '' : `<button class="btn sm" data-act="sort-menu" title="Sort by">${ic('sort')}${sortLabel}</button>`}
       <div class="seg" role="group" aria-label="View">
-        <button class="${S.view === 'grid' ? 'on' : ''}" data-act="view" data-arg="grid" title="Icons (Ctrl+1)" aria-label="Icon view">${ic('grid')}</button>
-        <button class="${S.view === 'list' ? 'on' : ''}" data-act="view" data-arg="list" title="Details (Ctrl+2)" aria-label="Details view">${ic('list')}</button>
-        <button class="${S.view === 'columns' ? 'on' : ''}" data-act="view" data-arg="columns" title="Columns (Ctrl+3)" aria-label="Column view">${ic('columns')}</button>
+        <button class="${VIEW() === 'grid' ? 'on' : ''}" data-act="view" data-arg="grid" title="Icons (Ctrl+1)" aria-label="Icon view">${ic('grid')}</button>
+        <button class="${VIEW() === 'list' ? 'on' : ''}" data-act="view" data-arg="list" title="Details (Ctrl+2)" aria-label="Details view">${ic('list')}</button>
+        <button class="${VIEW() === 'columns' ? 'on' : ''}" data-act="view" data-arg="columns" title="Columns (Ctrl+3)" aria-label="Column view">${ic('columns')}</button>
       </div>
       ${inFolder ? `<button class="btn sm primary" data-act="new-menu">${ic('plus')}New</button>` : ''}
     </div>`;
@@ -1389,7 +1393,7 @@ const badges = e => (S.stars[e.path] ? `<span class="star-badge">${ic('star')}</
 
 function renderMain(){
   const t = T();
-  const useCols = S.view === 'columns' && isPath(t.loc) && !t.q && !S.error;
+  const useCols = VIEW() === 'columns' && isPath(t.loc) && !t.q && !S.error;
   main.classList.toggle('mode-columns', useCols);
   if (S.error) return renderEmpty();
   if (t.loc === PC && !t.q) return renderPC();
@@ -1397,7 +1401,7 @@ function renderMain(){
   if (!ITEMS.length){ if (S.loading){ main.innerHTML = ''; return; } return renderEmpty(); }
   const shown = ITEMS.slice(0, S.limit);
   const more = ITEMS.length > shown.length ? `<div class="more"><button class="btn sm" data-act="more">Show all ${ITEMS.length.toLocaleString()} items</button></div>` : '';
-  if (S.view === 'grid'){
+  if (VIEW() === 'grid'){
     main.innerHTML = `<div class="grid" role="listbox" aria-multiselectable="true">${shown.map(e =>
       `<div ${itemAttrs(e, 'tile')}><div class="thumb">${glyph(e, true)}</div><div class="nm">${nameHTML(e)}</div><div class="meta mono">${e.dir ? '' : fmtSize(e.size)}</div><div class="badges">${badges(e)}</div></div>`).join('')}</div>${more}`;
   } else {
@@ -1429,7 +1433,7 @@ function renderColumns(){
   const path = chain(T().loc);
   const missing = path.slice(0, -1).filter(p => !S.cache.has(lc(p)));
   if (missing.length){
-    Promise.all(missing.map(p => invoke('list_dir', {path:p}).then(r => { r.forEach(e => e.key = e.path); S.cache.set(lc(p), r); }).catch(() => S.cache.set(lc(p), [])))).then(() => { if (S.view === 'columns') renderMain(); });
+    Promise.all(missing.map(p => invoke('list_dir', {path:p}).then(r => { r.forEach(e => e.key = e.path); S.cache.set(lc(p), r); }).catch(() => S.cache.set(lc(p), [])))).then(() => { if (VIEW() === 'columns') renderMain(); });
   }
   const cols = path.map((folder, i) => {
     const next = path[i + 1];
@@ -3316,7 +3320,7 @@ async function goTyped(v){
 /* ---------- Dispatcher ---------- */
 function act(name, arg, el){
   switch (name){
-    case 'view': S.view = arg; persist(); render(); break;
+    case 'view': T().view = S.view = arg; persist(); render(); break;
     case 'preview': S.preview = !S.preview; persist(); render(); break;
     case 'hidden': S.hidden = !S.hidden; S.tree.clear(); persist(); render(); toast(S.hidden ? 'Showing hidden items' : 'Hidden items are hidden'); break;
     case 'sort': if (S.sort.k === arg) S.sort.d *= -1; else S.sort = {k:arg, d:arg === 'name' || arg === 'kind' ? 1 : -1}; persist(); render(); break;
@@ -3617,7 +3621,7 @@ if (TAURI && TAURI.webview){
 
 // Keyboard
 function gridCols(){
-  if (S.view !== 'grid' || main.classList.contains('mode-columns')) return 1;
+  if (VIEW() !== 'grid' || main.classList.contains('mode-columns')) return 1;
   const g = main.querySelector('.grid'); if (!g || T().loc === PC) return 1;
   return getComputedStyle(g).gridTemplateColumns.split(' ').length;
 }
@@ -3680,8 +3684,8 @@ document.addEventListener('keydown', e => {
   if (k === 'BrowserBack'){ return histStep(-1); }
   const cols = gridCols();
   switch (k){
-    case 'ArrowRight': e.preventDefault(); if (cols > 1) moveFocus(1, e.shiftKey); else if (S.view === 'columns' && sel.length === 1 && sel[0].dir) go(sel[0].path); return;
-    case 'ArrowLeft': e.preventDefault(); if (cols > 1) moveFocus(-1, e.shiftKey); else if (S.view === 'columns') goUp(); return;
+    case 'ArrowRight': e.preventDefault(); if (cols > 1) moveFocus(1, e.shiftKey); else if (VIEW() === 'columns' && sel.length === 1 && sel[0].dir) go(sel[0].path); return;
+    case 'ArrowLeft': e.preventDefault(); if (cols > 1) moveFocus(-1, e.shiftKey); else if (VIEW() === 'columns') goUp(); return;
     case 'ArrowDown': e.preventDefault(); moveFocus(cols, e.shiftKey); return;
     case 'ArrowUp': e.preventDefault(); moveFocus(-cols, e.shiftKey); return;
     case 'Home': e.preventDefault(); if (ITEMS.length) selectKeys([ITEMS[0].key]); return;

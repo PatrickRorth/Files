@@ -308,6 +308,16 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .list{display:flex;flex-direction:column;min-width:0}
 .lrow{display:grid;grid-template-columns:minmax(0,1fr) 170px 140px 90px 60px;align-items:center;gap:12px;padding:0 10px;height:34px;border-radius:7px;border:1px solid transparent;min-width:0}
 .list.wide .lrow{grid-template-columns:minmax(0,1fr) minmax(0,240px) 140px 90px 60px}
+/* Columns follow the list's own width (a split pane is narrower than the window): drop Type, then Modified. */
+.list{container-type:inline-size}
+@container (max-width: 640px){
+  .lrow, .list.wide .lrow{grid-template-columns:minmax(0,1fr) 110px 80px 40px}
+  .lrow .c-a{display:none}
+}
+@container (max-width: 440px){
+  .lrow, .list.wide .lrow{grid-template-columns:minmax(0,1fr) 72px 30px}
+  .lrow .c-b{display:none}
+}
 .lrow:not(.lhead):hover{background:var(--hover)}
 .lhead{position:sticky;top:0;background:var(--bg);z-index:2;height:32px;color:var(--fg3);font-size:11px;text-transform:uppercase;letter-spacing:.07em;font-weight:600;border-bottom:1px solid var(--line);border-radius:0;margin-bottom:4px}
 .lhead button{display:flex;align-items:center;gap:4px;text-transform:inherit;letter-spacing:inherit;font-weight:inherit;color:inherit}

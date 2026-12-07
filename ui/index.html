@@ -299,6 +299,43 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .gchip{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:7px;background:var(--bg);border:1px solid var(--line);font-size:12px;color:var(--fg2);cursor:pointer;white-space:nowrap}
 .gchip .ic{width:13px;height:13px}
 .gchip .gn{color:#c98a1b;font-weight:600}
+.tool.git .tool-body{flex:1}
+.gtop{gap:6px}
+.gtop select,.gtop input{height:28px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);color:var(--fg);padding:0 8px;font:inherit;font-size:12.5px;outline:none}
+.gmain{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:12px;min-height:0;flex:1}
+.gleft{display:flex;flex-direction:column;gap:6px;min-height:0}
+.glist{border:1px solid var(--line);border-radius:10px;overflow:auto;flex:1;min-height:120px}
+.gsec{display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--side);font-size:11.5px;font-weight:600;color:var(--fg3);text-transform:uppercase;letter-spacing:.05em;position:sticky;top:0}
+.gsec button{margin-left:auto;text-transform:none;letter-spacing:0}
+.gfrow{display:flex;align-items:center;gap:7px;padding:4px 8px 4px 10px;font-size:12.5px;cursor:pointer;border-bottom:1px solid var(--line)}
+.gfrow:hover{background:var(--hover)}
+.gfrow.on{background:var(--sel)}
+.gfrow .gp{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gfrow .gd{color:var(--fg3);margin-left:6px;font-size:11.5px}
+.gfrow .gx{opacity:0;height:22px;width:22px;padding:0;display:grid;place-items:center;border:0;background:none;color:var(--fg3);border-radius:5px;cursor:pointer}
+.gfrow:hover .gx,.gfrow .gx.armed{opacity:1}
+.gfrow .gx.armed{color:#fff;background:var(--danger)}
+.gfrow .gx .ic{width:13px;height:13px}
+.g-D{background:var(--danger)}
+.gleft textarea{min-height:64px;resize:vertical;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--fg);padding:7px 9px;font:inherit;font-size:12.5px;outline:none}
+.gleft textarea:focus{border-color:var(--accent)}
+.gright{display:flex;flex-direction:column;min-height:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.gtabs{display:flex;gap:2px;padding:5px;border-bottom:1px solid var(--line);background:var(--side);align-items:center}
+.gtabs button{border:0;background:none;color:var(--fg2);font:inherit;font-size:12.5px;padding:4px 10px;border-radius:6px;cursor:pointer}
+.gtabs button.on{background:var(--bg);color:var(--fg);font-weight:600}
+.gtabs .gfile{margin-left:auto;color:var(--fg3);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:6px}
+.gdiff{margin:0;overflow:auto;flex:1;font:12px/1.5 var(--f-mono);padding:6px 0;white-space:pre}
+.gdiff div{padding:0 10px;min-height:18px}
+.gdiff .add{background:rgba(47,158,91,.16)}
+.gdiff .del{background:rgba(220,70,70,.16)}
+.gdiff .hunk{color:var(--accent);background:var(--side)}
+.gdiff .meta{color:var(--fg3)}
+.ghist{overflow:auto;flex:1}
+.ghist div{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:10px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12.5px;align-items:baseline}
+.ghist .h{font-family:var(--f-mono);color:var(--accent);font-size:11.5px}
+.ghist .s{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ghist .a{color:var(--fg3);font-size:11.5px;white-space:nowrap}
+.gempty{color:var(--fg3);padding:22px;text-align:center;font-size:12.5px}
 .item.sel{background:var(--sel);border-color:var(--sel-line)}
 .item.focus{outline:2px solid var(--accent);outline-offset:-2px}
 .item.cut{opacity:.42}
@@ -1398,7 +1435,7 @@ function renderToolbar(){
   } else if (t.loc !== PC) html = `<span class="crumb" data-loc="${esc(t.loc)}">${t.loc.startsWith('::tag:') ? tagDot(t.loc.slice(6)) : ic(locIcon(t.loc))}<span class="cn">${esc(locName(t.loc))}</span></span>`;
   if (t.q) html += `<span class="csep">${ic('fwd')}</span><span class="crumb"><span class="cn">Search results</span></span>`;
   const g = isPath(t.loc) && !t.q && GIT.get(lc(t.loc));
-  const chip = g ? `<span class="crumb gchip" data-loc="${esc(g.root)}" title="Git repository ${esc(g.root)}${g.changes ? ` · ${plural(g.changes, 'changed file')}` : ''}. Click to go to its top folder.">${ic('branch')}${esc(g.detached ? 'detached HEAD' : g.branch)}${g.ahead ? ` ↑${g.ahead}` : ''}${g.behind ? ` ↓${g.behind}` : ''}${g.changes ? `<span class="gn">● ${g.changes}</span>` : ''}</span>` : '';
+  const chip = g ? `<span class="crumb gchip" data-act="git" title="Git repository ${esc(g.root)}${g.changes ? ` · ${plural(g.changes, 'changed file')}` : ''}. Click to open the Git window.">${ic('branch')}${esc(g.detached ? 'detached HEAD' : g.branch)}${g.ahead ? ` ↑${g.ahead}` : ''}${g.behind ? ` ↓${g.behind}` : ''}${g.changes ? `<span class="gn">● ${g.changes}</span>` : ''}</span>` : '';
   $('#crumbs').innerHTML = `<div class="crumbs-in">${html}</div>${chip}`;
   fitCrumbs();
 }
@@ -2543,6 +2580,7 @@ const TOOLS = [
   {id:'image', label:'Convert images', icon:'image', open:ctx => openImageConv(ctx)},
   {id:'locks', label:'Who is using this file?', icon:'lock', open:ctx => openLocks(ctx)},
   {id:'rename', label:'Rename many', icon:'pencil', open:ctx => openRenamer(ctx)},
+  {id:'git', label:'Git', icon:'branch', open:ctx => openGit(ctx)},
   {id:'attrs', label:'Attributes and dates', icon:'clock', open:ctx => openAttrs(ctx)},
   {id:'dupes', label:'Find duplicates', icon:'copy', open:ctx => openDupes(ctx)},
   {id:'compare', label:'Compare folders', icon:'columns', open:ctx => openCompare(ctx)},
@@ -2959,6 +2997,147 @@ function openRenamer(ctx = {}){
     } catch (e){ err(e); $w('#rGo').disabled = false; }
   };
   draw(); v('rFind').focus();
+}
+
+/* Git window: the everyday Git commands for the repository the folder is in. */
+async function openGit(ctx = {}){
+  const start = ctx.path || curFolder();
+  if (!start || !isPath(start)) return toast('Open a folder first.', true);
+  const w = toolWindow('Git', 'branch', `<div class="trow thint" id="gLoad">Reading the repository…</div>`);
+  w.classList.add('wide', 'git');
+  const $w = q => w.querySelector(q), body = w.querySelector('.tool-body');
+  let R = null, cur = null, tab = 'diff', busy = false, armed = '';
+  const say = (t, bad) => { const s = $w('#gState'); if (s){ s.textContent = t; s.style.color = bad ? 'var(--danger)' : ''; } };
+  const letter = c => c === '?' ? 'U' : c;
+  const cls = c => c === '?' ? 'U' : c === 'A' ? 'A' : c === 'D' ? 'D' : c === 'U' ? 'C' : 'M';
+  const afterChange = () => { GIT.clear(); S.cache.clear(); refresh({keep:true, quiet:true}); };
+  async function call(cmd, args, okMsg){
+    if (busy) return false;
+    busy = true; w.querySelectorAll('button, select, textarea, input').forEach(b => b.disabled = true);
+    say('Working…');
+    try { const r = await invoke(cmd, args); await load(); if (okMsg) say(typeof okMsg === 'function' ? okMsg(r) : okMsg); afterChange(); return r ?? true; }
+    catch (e){
+      await load();
+      const m = String(e);
+      if (m.startsWith('IDENTITY:')) askIdentity(m.slice(9).trim());
+      else say(m, true);
+      return false;
+    } finally { busy = false; }
+  }
+  async function load(){
+    try { R = await invoke('git_info', {path:start}); } catch (e){ body.innerHTML = `<div class="gempty">${esc(String(e))}</div>`; return; }
+    if (!w.isConnected) return;
+    if (!R){
+      body.innerHTML = `<div class="gempty">${esc(displayName(start))} isn’t in a Git repository.<br><br><button class="btn primary" id="gInit">Make “${esc(displayName(start))}” a Git repository</button></div><div class="trow"><span class="thint" id="gState"></span></div>`;
+      $w('#gInit').onclick = () => call('git_init', {path:start}, 'Created an empty Git repository.');
+      return;
+    }
+    draw();
+  }
+  function rowsHtml(list, staged){
+    return list.map(f => {
+      const c = staged ? f.x : (f.y === ' ' ? f.x : f.y), key = (staged ? 's:' : 'w:') + f.path;
+      const name = f.path.split('/').pop(), dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
+      return `<div class="gfrow${cur === key ? ' on' : ''}" data-k="${esc(key)}" title="${esc(f.from ? f.from + ' → ' + f.path : f.path)}"><input type="checkbox" ${staged ? 'checked' : ''} title="${staged ? 'Unstage' : 'Stage'}"><span class="gbadge g-${cls(c)}">${esc(letter(c))}</span><span class="gp">${esc(name)}${dir ? `<span class="gd">${esc(dir)}</span>` : ''}</span>${staged ? '' : `<button class="gx${armed === f.path ? ' armed' : ''}" title="${armed === f.path ? 'Click again to throw away the changes' : 'Discard changes'}">${ic('restore')}</button>`}</div>`;
+    }).join('');
+  }
+  function draw(){
+    const staged = R.files.filter(f => f.x !== ' ' && f.x !== '?'), work = R.files.filter(f => f.y !== ' ');
+    const msg = $w('#gMsg') ? $w('#gMsg').value : '';
+    const remote = R.remotes.length > 0;
+    body.innerHTML = `
+      <div class="trow gtop">
+        <select id="gBranch" title="Switch branch">${R.detached ? '<option selected>(detached HEAD)</option>' : ''}${(R.branches.length ? R.branches : [R.branch]).map(b => `<option${b === R.branch ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select>
+        <button class="btn sm" id="gNew">${ic('plus')}New branch</button>
+        <span id="gNewWrap" hidden><input id="gNewName" placeholder="Branch name" spellcheck="false"> <button class="btn sm primary" id="gNewGo">Create</button></span>
+        <span class="thint">${R.upstream ? `Tracks ${esc(R.upstream)}` : remote ? 'Not on the remote yet' : 'No remote'}</span>
+        <span style="margin-left:auto"></span>
+        <button class="btn sm" id="gFetch" ${remote ? '' : 'disabled'} title="Check the remote for new commits">Fetch</button>
+        <button class="btn sm" id="gPull" ${R.upstream ? '' : 'disabled'} title="Get new commits from ${esc(R.upstream || 'the remote')}">Pull${R.behind ? ` ↓${R.behind}` : ''}</button>
+        <button class="btn sm${R.ahead || (remote && !R.upstream && R.hasCommits) ? ' primary' : ''}" id="gPush" ${remote && R.hasCommits ? '' : 'disabled'} title="${remote ? `Send your commits to ${esc(R.upstream || R.remotes[0])}` : 'This repository has no remote'}">Push${R.ahead ? ` ↑${R.ahead}` : ''}</button>
+      </div>
+      <div class="gmain">
+        <div class="gleft">
+          <div class="glist">
+            <div class="gsec">Staged (${staged.length})${staged.length ? '<button class="btn sm" id="gUnAll">Unstage all</button>' : ''}</div>${rowsHtml(staged, true) || '<div class="gempty" style="padding:10px">Tick files below to put them in the next commit.</div>'}
+            <div class="gsec">Changes (${work.length})${work.length ? '<button class="btn sm" id="gAll">Stage all</button>' : ''}</div>${rowsHtml(work, false) || '<div class="gempty" style="padding:10px">No changes.</div>'}
+          </div>
+          <textarea id="gMsg" placeholder="Commit message (Ctrl+Enter commits)" spellcheck="true"></textarea>
+          <div class="trow"><button class="btn primary" id="gCommit"></button><span class="thint" id="gCHint"></span></div>
+        </div>
+        <div class="gright">
+          <div class="gtabs"><button data-gt="diff" class="${tab === 'diff' ? 'on' : ''}">Changes</button><button data-gt="hist" class="${tab === 'hist' ? 'on' : ''}">History (${R.log.length})</button><span class="gfile" id="gFile"></span></div>
+          <div id="gView" class="gdiff"></div>
+        </div>
+      </div>
+      <div class="trow"><span class="thint" id="gState"></span></div>`;
+    $w('#gMsg').value = msg;
+    const ok = () => {
+      const m = $w('#gMsg').value.trim(), n = staged.length, all = !n && work.length;
+      const b = $w('#gCommit'); b.disabled = !m || (!n && !all);
+      b.textContent = n ? `Commit ${plural(n, 'file')}` : all ? (work.length === 1 ? 'Commit 1 change' : `Commit all ${work.length} changes`) : 'Commit';
+      $w('#gCHint').textContent = !m && (n || all) ? 'Write a message first.' : !n && all ? 'Nothing is staged, so everything is committed.' : '';
+    };
+    $w('#gMsg').addEventListener('input', ok);
+    $w('#gMsg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.ctrlKey && !$w('#gCommit').disabled){ e.preventDefault(); $w('#gCommit').click(); } });
+    ok();
+    $w('#gCommit').onclick = async () => {
+      const m = $w('#gMsg').value.trim(), all = !staged.length;
+      $w('#gMsg').value = '';
+      const h = await call('git_commit', {root:R.root, message:m, all}, h => `Committed ${h}.`);
+      if (!h && $w('#gMsg')) $w('#gMsg').value = m;
+    };
+    if ($w('#gAll')) $w('#gAll').onclick = () => call('git_stage', {root:R.root, paths:[], on:true});
+    if ($w('#gUnAll')) $w('#gUnAll').onclick = () => call('git_stage', {root:R.root, paths:[], on:false});
+    $w('#gFetch').onclick = () => call('git_sync', {root:R.root, action:'fetch'}, 'Fetched.');
+    $w('#gPull').onclick = () => call('git_sync', {root:R.root, action:'pull'}, r => /up to date/i.test(r) || !r ? 'Already up to date.' : 'Pulled the new commits.');
+    $w('#gPush').onclick = () => call('git_sync', {root:R.root, action:'push'}, 'Pushed.');
+    $w('#gBranch').onchange = e => call('git_switch', {root:R.root, branch:e.target.value, create:false}, `Switched to ${e.target.value}.`);
+    $w('#gNew').onclick = () => { $w('#gNewWrap').hidden = false; $w('#gNew').hidden = true; $w('#gNewName').focus(); };
+    const mk = () => { const n = $w('#gNewName').value.trim(); if (n) call('git_switch', {root:R.root, branch:n, create:true}, `Created and switched to ${n}.`); };
+    $w('#gNewGo').onclick = mk;
+    $w('#gNewName').addEventListener('keydown', e => { if (e.key === 'Enter') mk(); if (e.key === 'Escape'){ e.stopPropagation(); draw(); } });
+    w.querySelectorAll('[data-gt]').forEach(b => b.onclick = () => { tab = b.dataset.gt; w.querySelectorAll('[data-gt]').forEach(x => x.classList.toggle('on', x === b)); view(); });
+    w.querySelectorAll('.gfrow').forEach(r => {
+      const k = r.dataset.k, staged = k.startsWith('s:'), path = k.slice(2);
+      r.onclick = e => {
+        if (e.target.closest('input')) return call('git_stage', {root:R.root, paths:[path], on:!staged});
+        if (e.target.closest('.gx')){
+          if (armed !== path){ armed = path; draw(); return; }
+          armed = ''; return call('git_discard', {root:R.root, paths:[path]}, `Threw away the changes to ${path.split('/').pop()}.`);
+        }
+        cur = k; tab = 'diff'; armed = ''; draw();
+      };
+    });
+    view();
+  }
+  async function view(){
+    const v = $w('#gView'); if (!v) return;
+    if (tab === 'hist'){
+      $w('#gFile').textContent = R.branch;
+      v.className = 'ghist';
+      v.innerHTML = R.log.length ? R.log.map(c => `<div title="${esc(c.hash)}"><span class="h">${esc(c.short)}</span><span class="s">${esc(c.subject)}</span><span class="a">${esc(c.author)} · ${fmtRel(c.time * 1000)}</span></div>`).join('') : '<p class="gempty">No commits yet.</p>';
+      return;
+    }
+    v.className = 'gdiff';
+    const f = cur && R.files.find(x => x.path === cur.slice(2));
+    if (!f){ cur = null; $w('#gFile').textContent = ''; v.innerHTML = `<p class="gempty">${R.files.length ? 'Click a file to see what changed.' : 'Everything is committed.'}</p>`; return; }
+    $w('#gFile').textContent = f.path + (cur.startsWith('s:') ? ' (staged)' : '');
+    let d = '';
+    try { d = await invoke('git_diff', {root:R.root, path:f.path, staged:cur.startsWith('s:')}); } catch (e){ d = String(e); }
+    if ($w('#gView') !== v) return;
+    v.innerHTML = (d.trim() ? d.split('\n') : ['(no text changes)']).map(l => `<div class="${l.startsWith('+++') || l.startsWith('---') || /^(diff|index|new file|deleted file|similarity|rename) /.test(l) ? 'meta' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : l.startsWith('@@') ? 'hunk' : ''}">${esc(l) || ' '}</div>`).join('');
+  }
+  function askIdentity(why){
+    say(why, true);
+    const box = document.createElement('div'); box.className = 'trow';
+    box.innerHTML = `<input id="gUName" placeholder="Your name" value="${esc(R.userName)}" style="height:28px;flex:1"><input id="gUMail" placeholder="Your email" value="${esc(R.userEmail)}" style="height:28px;flex:1"><button class="btn sm primary" id="gUSave">Save for all repositories</button>`;
+    $w('#gState').parentElement.after(box);
+    $w('#gUSave').onclick = async () => {
+      if (await call('git_set_identity', {root:R.root, name:$w('#gUName').value, email:$w('#gUMail').value}, 'Saved. Click Commit again.')) box.remove();
+    };
+  }
+  load();
 }
 
 /* Attributes and dates (FEATURES-PLAN feature 11) */
@@ -4070,6 +4249,7 @@ function act(name, arg, el){
     case 'empty-trash': emptyTrash(); break;
     case 'calc-size': calcSize(arg); break;
     case 'terminal': openTerminal(arg); break;
+    case 'git': openTool('git', {path:T().loc}); break;
   }
 }
 

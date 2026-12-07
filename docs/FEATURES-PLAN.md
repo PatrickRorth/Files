@@ -277,3 +277,11 @@ Total: roughly 40–45 hours.
 - 2026-12-07: Git badges in column view: the folders above the open one now load their Git status too (once when
   shown, and on every refresh in column view). Tested: GitRepo column showed docs/src M, changed.txt M, new.txt U,
   staged.txt A, ignored faded; the src column showed main.rs M and a new file U.
+- 2026-12-07: simple Git window (`src/gitops.rs`), opened from the branch chip, Tools → Git or the palette. Changes
+  list (staged / unstaged, tick to stage), diff view, commit (commits everything when nothing is staged; asks for
+  name and email once if Git doesn't know them), fetch, pull --ff-only, push (sets upstream the first time),
+  switch / create branch, discard (tracked files back to HEAD, new files to the Recycle Bin, click twice), history
+  (last 40), git init for a folder outside a repository. 1 Rust test runs the whole flow on a real repository.
+  Tested in the app with a local bare remote and a second clone: staged a new file, committed 2 files, committed
+  the rest with nothing staged, pushed (now tracks origin/main), created and switched branches, fetched (Pull ↓1)
+  and pulled a commit made in the other clone, discarded a changed and a new file, and made a new repository.

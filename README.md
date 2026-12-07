@@ -59,8 +59,14 @@ their window.
 ## Git status
 
 In a folder that belongs to a Git repository, files show small badges: M changed, A added, U new, ! conflict.
-Ignored files are faded. The location bar shows the branch and how many files are changed; click it to go to the
-top of the repository. Needs Git to be installed.
+Ignored files are faded. The location bar shows the branch and how many files are changed; click it to open the
+Git window. Needs Git to be installed.
+
+The Git window (click the branch, or Tools → Git, or Ctrl+K "Git") does the everyday things: see what changed
+with a diff, tick files to stage them, commit (Ctrl+Enter; with nothing ticked it commits everything), fetch,
+pull (only when nothing has to be merged), push (the first push sets up tracking), switch or create branches,
+throw away changes to a file (new files go to the Recycle Bin), see the last 40 commits, and turn a folder into a
+repository. Anything more (merges, rebases, stashes) is for a terminal.
 
 ## Workspaces
 

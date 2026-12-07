@@ -6,6 +6,7 @@ mod archive;
 mod broker;
 mod default_fm;
 mod forcedel;
+mod gitops;
 mod gitstat;
 mod queue;
 mod identity;
@@ -1274,6 +1275,52 @@ async fn git_status(path: String) -> Res<Option<gitstat::Status>> {
     blocking(move || Ok(gitstat::status(&path))).await
 }
 
+/// The Git window: repository state for a folder (None outside a repository).
+#[tauri::command]
+async fn git_info(path: String) -> Res<Option<gitops::Repo>> {
+    blocking(move || gitops::info(&path)).await
+}
+
+#[tauri::command]
+async fn git_diff(root: String, path: String, staged: bool) -> Res<String> {
+    blocking(move || gitops::diff(&root, &path, staged)).await
+}
+
+#[tauri::command]
+async fn git_stage(root: String, paths: Vec<String>, on: bool) -> Res<()> {
+    blocking(move || gitops::stage(&root, &paths, on)).await
+}
+
+#[tauri::command]
+async fn git_discard(root: String, paths: Vec<String>) -> Res<()> {
+    blocking(move || gitops::discard(&root, &paths)).await
+}
+
+#[tauri::command]
+async fn git_commit(root: String, message: String, all: bool) -> Res<String> {
+    blocking(move || gitops::commit(&root, &message, all)).await
+}
+
+#[tauri::command]
+async fn git_sync(root: String, action: String) -> Res<String> {
+    blocking(move || gitops::sync(&root, &action)).await
+}
+
+#[tauri::command]
+async fn git_switch(root: String, branch: String, create: bool) -> Res<()> {
+    blocking(move || gitops::switch(&root, &branch, create)).await
+}
+
+#[tauri::command]
+async fn git_init(path: String) -> Res<()> {
+    blocking(move || gitops::init(&path)).await
+}
+
+#[tauri::command]
+async fn git_set_identity(root: String, name: String, email: String) -> Res<()> {
+    blocking(move || gitops::set_identity(&root, &name, &email)).await
+}
+
 /// Attributes, dates and photo taken dates of these items.
 #[tauri::command]
 async fn attrs_info(paths: Vec<String>) -> Res<Vec<tools::attrs::Info>> {
@@ -1941,6 +1988,15 @@ fn main() {
             grep_search,
             attrs_info,
             git_status,
+            git_info,
+            git_diff,
+            git_stage,
+            git_discard,
+            git_commit,
+            git_sync,
+            git_switch,
+            git_init,
+            git_set_identity,
             attrs_apply,
             open_terminal_admin,
             open_terminal_as,

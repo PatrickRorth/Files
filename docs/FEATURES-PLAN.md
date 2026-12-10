@@ -285,3 +285,8 @@ Total: roughly 40–45 hours.
   Tested in the app with a local bare remote and a second clone: staged a new file, committed 2 files, committed
   the rest with nothing staged, pushed (now tracks origin/main), created and switched branches, fetched (Pull ↓1)
   and pulled a commit made in the other clone, discarded a changed and a new file, and made a new repository.
+- 2026-12-10: extra: encrypted notes (`src/notes.rs`, Tools → Notes). Vault and key only in `H:\Files` (fixed),
+  password + key file (Argon2id, HKDF, AES-256-GCM), recovery code, "Remember on this PC" via DPAPI, auto-lock
+  after 15 min idle or when `H:` goes away, copy per line, Secret notes masked and cleared from the clipboard
+  after 30 s. Tested with a temporary `subst H:`: setup, notes saved encrypted (no plaintext on H:), remembered
+  unlock after restart, Ctrl+K copy, clipboard cleared, auto-lock when H: was removed. 2 Rust tests.

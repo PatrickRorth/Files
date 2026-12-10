@@ -299,7 +299,34 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .gchip{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:7px;background:var(--bg);border:1px solid var(--line);font-size:12px;color:var(--fg2);cursor:pointer;white-space:nowrap}
 .gchip .ic{width:13px;height:13px}
 .gchip .gn{color:#c98a1b;font-weight:600}
-.tool.git .tool-body{flex:1}
+.tool.git .tool-body,.tool.notes .tool-body{flex:1}
+.nlock{max-width:420px;margin:24px auto;display:flex;flex-direction:column;gap:12px;text-align:left}
+.nlock > .ic{width:28px;height:28px;color:var(--accent)}
+.nlock h3{margin:0;font-size:17px}
+.nlock p{margin:0}
+.ncheck{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--fg2);white-space:nowrap}
+.ncode{font:600 17px/1.4 var(--f-mono);letter-spacing:.06em;padding:14px;border:1px dashed var(--line2);border-radius:10px;text-align:center;background:var(--side);user-select:all}
+.nbar .nok{display:inline-flex;align-items:center;gap:5px;color:#2f9e5b;font-size:12.5px;font-weight:600}
+.nbar .nok .ic{width:13px;height:13px}
+.nmain{display:grid;grid-template-columns:220px minmax(0,1fr);gap:12px;min-height:0;flex:1}
+.nside{display:flex;flex-direction:column;gap:6px;min-height:0}
+.nside input,.ntitle{height:30px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--fg);padding:0 10px;font:inherit;font-size:12.5px;outline:none}
+.ntitle{flex:1;font-size:14px;font-weight:600;min-width:120px}
+.nlist{flex:1;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px;min-height:0}
+.nitem{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;color:var(--fg);font:inherit;font-size:12.5px;text-align:left;padding:6px 8px;border-radius:6px;cursor:pointer}
+.nitem:hover{background:var(--hover)}.nitem.on{background:var(--sel)}
+.nitem span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nitem .ic{width:13px;height:13px;color:var(--fg3);flex:none}
+.nview{display:flex;flex-direction:column;gap:8px;min-height:0}
+.nbody{flex:1;min-height:200px;resize:none;border:1px solid var(--line2);border-radius:10px;background:var(--bg);color:var(--fg);padding:10px 12px;font:12.5px/1.6 var(--f-mono);outline:none}
+.nbody:focus{border-color:var(--accent)}
+.nlines{flex:1;overflow:auto;display:flex;flex-direction:column;gap:5px;min-height:0}
+.nline{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 10px;border:1px solid var(--line);border-radius:8px;font:12.5px/1.5 var(--f-mono);cursor:copy}
+.nline:hover{border-color:var(--accent);background:var(--hover)}
+.nline span{flex:1;min-width:0;white-space:pre-wrap;word-break:break-all}
+.nline .iconbtn{flex:none}
+.nsp{height:6px}
+.nhidden{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--fg2);padding:8px 10px;background:var(--side);border-radius:8px}
 .gtop{gap:6px}
 .gtop select,.gtop input{height:28px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);color:var(--fg);padding:0 8px;font:inherit;font-size:12.5px;outline:none}
 .gmain{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:12px;min-height:0;flex:1}
@@ -2580,6 +2607,7 @@ const TOOLS = [
   {id:'image', label:'Convert images', icon:'image', open:ctx => openImageConv(ctx)},
   {id:'locks', label:'Who is using this file?', icon:'lock', open:ctx => openLocks(ctx)},
   {id:'rename', label:'Rename many', icon:'pencil', open:ctx => openRenamer(ctx)},
+  {id:'notes', label:'Notes', icon:'lock', open:() => openNotes()},
   {id:'git', label:'Git', icon:'branch', open:ctx => openGit(ctx)},
   {id:'attrs', label:'Attributes and dates', icon:'clock', open:ctx => openAttrs(ctx)},
   {id:'dupes', label:'Find duplicates', icon:'copy', open:ctx => openDupes(ctx)},
@@ -2593,7 +2621,7 @@ const toolJobs = new Map();
 const newJob = () => ++jobSeq;
 if (TAURI && TAURI.event) TAURI.event.listen('tool-progress', ev => { const h = toolJobs.get(ev.payload.job); if (h) h(ev.payload); });
 function openTool(id, ctx = {}){
-  if (curId()) return notAsIdent('Tools');
+  if (curId() && id !== 'notes') return notAsIdent('Tools');
   const t = TOOLS.find(x => x.id === id); if (t) t.open(ctx);
 }
 function toolsMenu(){
@@ -2997,6 +3025,184 @@ function openRenamer(ctx = {}){
     } catch (e){ err(e); $w('#rGo').disabled = false; }
   };
   draw(); v('rFind').focus();
+}
+
+/* Encrypted notes (src/notes.rs): key file and notes on the network drive, nothing readable on this PC. */
+const NOTES = {data:null, dir:'', saveT:0, touchAt:0, win:null, poll:0};
+const notesDir = () => 'H:\\Files'; // fixed in Rust too (notes::DIR)
+const noteId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+function notesLocked(msg){
+  NOTES.data = null; clearTimeout(NOTES.saveT);
+  if (NOTES.win && NOTES.win.isConnected) NOTES.win.render(msg);
+}
+function notesTouch(){
+  if (!NOTES.data || Date.now() - NOTES.touchAt < 60e3) return;
+  NOTES.touchAt = Date.now();
+  invoke('notes_touch').catch(e => notesLocked(String(e)));
+}
+function notesSave(now){
+  clearTimeout(NOTES.saveT);
+  const run = () => {
+    if (!NOTES.data) return;
+    const st = NOTES.win && NOTES.win.isConnected ? NOTES.win.querySelector('#nSaved') : null;
+    invoke('notes_save', {json:JSON.stringify(NOTES.data)}).then(() => { NOTES.touchAt = Date.now(); if (st) st.textContent = `Saved, encrypted, to ${notesDir()}`; })
+      .catch(e => { const m = String(e); if (/^(LOCKED|NOTREACHABLE)/.test(m)) notesLocked(m); else if (st){ st.textContent = m; st.style.color = 'var(--danger)'; } });
+  };
+  if (now) run(); else NOTES.saveT = setTimeout(run, 600);
+}
+// Copies text; secret notes go through Rust so they stay out of the clipboard history and clear after 30 s.
+function notesCopy(text, secret, label){
+  if (!text) return;
+  if (secret) invoke('clip_secret', {text, seconds:30}).then(() => toast(`${label || 'Copied'} · clears in 30 s`)).catch(err);
+  else copyText(text, label || 'Copied');
+  notesTouch();
+}
+// Checks every 30 s that the notes are still unlocked (idle lock in Rust, drive gone).
+setInterval(async () => {
+  if (!NOTES.data) return;
+  try { const st = await invoke('notes_status'); if (!st.unlocked) notesLocked(st.keyFile ? 'Your notes locked themselves after 15 minutes without use.' : `NOTREACHABLE: Files can’t reach ${NOTES.dir}.`); }
+  catch {}
+}, 30e3);
+async function openNotes(){
+  const w = toolWindow('Notes', 'lock', '<div class="thint">Opening…</div>');
+  w.classList.add('wide', 'notes');
+  NOTES.win = w;
+  const body = w.querySelector('.tool-body'), $w = q => w.querySelector(q);
+  let cur = null, editing = false, query = '', shown = new Set();
+  const say = (sel, m, bad) => { const e = $w(sel); if (e){ e.textContent = m || ''; e.style.color = bad ? 'var(--danger)' : ''; } };
+  const clean = m => String(m).replace(/^(PASSWORD|LOCKED|NOTREACHABLE):\s*/, '');
+  w.render = async msg => {
+    NOTES.dir = notesDir();
+    if (NOTES.data) return drawNotes();
+    let st;
+    try { st = await invoke('notes_status'); } catch (e){ st = {reachable:false}; }
+    if (!w.isConnected) return;
+    if (st.unlocked && !NOTES.data){ invoke('notes_lock'); st.unlocked = false; }
+    if (!st.keyFile && !st.reachable) return drawGone(msg);
+    if (!st.keyFile) return drawSetup();
+    if (st.remembered && !msg){
+      try { return opened(await invoke('notes_unlock', {password:null, recovery:null, remember:false})); }
+      catch (e){ msg = String(e); }
+    }
+    drawUnlock(msg, st.remembered);
+  };
+  function drawGone(msg){
+    body.innerHTML = `<div class="nlock">${ic('lock')}<h3>Files can’t reach ${esc(NOTES.dir)}</h3><p class="thint">Your notes live only on your H: drive, so they open when it’s connected (at work or on VPN).</p><div class="trow"><button class="btn primary" id="nRetry">Try again</button></div><p class="thint" id="nMsg"></p></div>`;
+    $w('#nRetry').onclick = () => w.render();
+    if (msg && !/^NOTREACHABLE/.test(msg)) say('#nMsg', clean(msg), true);
+  }
+  function drawSetup(){
+    body.innerHTML = `<div class="nlock">${ic('lock')}<h3>Set up encrypted notes</h3>
+      <p class="thint">Your notes and their key are stored in this folder, encrypted. They open with your password, on any PC that can reach it, and nowhere else.</p>
+      <p class="thint">Folder: <b>${esc(NOTES.dir)}</b></p>
+      <label class="tfield"><span>Password (at least 8 characters)</span><input type="password" id="nPw" autocomplete="new-password"></label>
+      <label class="tfield"><span>Type it again</span><input type="password" id="nPw2" autocomplete="new-password"></label>
+      <label class="ncheck"><input type="checkbox" id="nRem" checked>Remember on this PC (protected by your Windows login)</label>
+      <div class="trow"><button class="btn primary" id="nGo">Create</button><span class="thint" id="nMsg"></span></div></div>`;
+    $w('#nPw').focus();
+    const go = async () => {
+            const a = $w('#nPw').value, b = $w('#nPw2').value;
+      if (a.length < 8) return say('#nMsg', 'Use at least 8 characters.', true);
+      if (a !== b) return say('#nMsg', 'The two passwords aren’t the same.', true);
+      $w('#nGo').disabled = true; say('#nMsg', 'Creating…');
+      try { const code = await invoke('notes_setup', {password:a, remember:$w('#nRem').checked}); drawCode(code); }
+      catch (e){ $w('#nGo').disabled = false; say('#nMsg', clean(e), true); }
+    };
+    $w('#nGo').onclick = go;
+    $w('#nPw2').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  }
+  function drawCode(code){
+    body.innerHTML = `<div class="nlock">${ic('shield')}<h3>Write down your recovery code</h3>
+      <p class="thint">If you forget your password, this code opens your notes. It’s shown only now. Keep it on paper, away from this PC. It only works together with the files in ${esc(NOTES.dir)}.</p>
+      <div class="ncode">${esc(code)}</div>
+      <div class="trow"><button class="btn" id="nCopyCode">${ic('copy')}Copy</button><button class="btn primary" id="nDone">I’ve written it down</button></div></div>`;
+    $w('#nCopyCode').onclick = () => notesCopy(code, true, 'Recovery code copied');
+    $w('#nDone').onclick = () => opened({notes:'{"notes":[]}', needsPassword:false});
+  }
+  function drawUnlock(msg, remembered){
+    body.innerHTML = `<div class="nlock">${ic('lock')}<h3>Your notes are locked</h3><p class="thint">Key found in ${esc(NOTES.dir)}.</p>
+      <label class="tfield"><span id="nLbl">Password</span><input type="password" id="nPw" autocomplete="current-password"></label>
+      <label class="ncheck"><input type="checkbox" id="nRem" ${remembered ? '' : 'checked'}>Remember on this PC</label>
+      <div class="trow"><button class="btn primary" id="nGo">Unlock</button><button class="btn sm" id="nRec">Use recovery code</button><span class="thint" id="nMsg"></span></div></div>`;
+    let rec = false;
+    if (msg && !/locked themselves/.test(msg)) say('#nMsg', clean(msg), !/^PASSWORD/.test(msg)); else if (msg) say('#nMsg', msg);
+    $w('#nPw').focus();
+    $w('#nRec').onclick = () => { rec = !rec; $w('#nLbl').textContent = rec ? 'Recovery code' : 'Password'; $w('#nPw').type = rec ? 'text' : 'password'; $w('#nRec').textContent = rec ? 'Use password' : 'Use recovery code'; $w('#nPw').value = ''; $w('#nPw').focus(); };
+    const go = async () => {
+      const v = $w('#nPw').value; if (!v) return;
+      $w('#nGo').disabled = true; say('#nMsg', 'Unlocking…');
+      try { opened(await invoke('notes_unlock', {password:rec ? null : v, recovery:rec ? v : null, remember:$w('#nRem').checked})); }
+      catch (e){ $w('#nGo').disabled = false; say('#nMsg', clean(e), true); $w('#nPw').select(); }
+    };
+    $w('#nGo').onclick = go;
+    $w('#nPw').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  }
+  function drawNewPassword(){
+    body.innerHTML = `<div class="nlock">${ic('lock')}<h3>Choose a new password</h3><p class="thint">The new password works on every PC. Your recovery code keeps working.</p>
+      <label class="tfield"><span>New password</span><input type="password" id="nPw" autocomplete="new-password"></label>
+      <label class="tfield"><span>Type it again</span><input type="password" id="nPw2" autocomplete="new-password"></label>
+      <label class="ncheck"><input type="checkbox" id="nRem" checked>Remember on this PC</label>
+      <div class="trow"><button class="btn primary" id="nGo">Save password</button><span class="thint" id="nMsg"></span></div></div>`;
+    $w('#nPw').focus();
+    $w('#nGo').onclick = async () => {
+      const a = $w('#nPw').value, b = $w('#nPw2').value;
+      if (a.length < 8) return say('#nMsg', 'Use at least 8 characters.', true);
+      if (a !== b) return say('#nMsg', 'The two passwords aren’t the same.', true);
+      try { await invoke('notes_change_password', {password:a, remember:$w('#nRem').checked}); toast('New password saved'); drawNotes(); }
+      catch (e){ say('#nMsg', clean(e), true); }
+    };
+  }
+  function opened(u){
+    try { NOTES.data = JSON.parse(u.notes); } catch { NOTES.data = {notes:[]}; }
+    if (!Array.isArray(NOTES.data.notes)) NOTES.data.notes = [];
+    NOTES.touchAt = Date.now();
+    if (u.needsPassword) return drawNewPassword();
+    drawNotes();
+  }
+  const sorted = () => NOTES.data.notes.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  function drawNotes(){
+    const list = sorted().filter(n => !query || (n.title + '\n' + (n.secret ? '' : n.body)).toLowerCase().includes(query));
+    if (!cur || !NOTES.data.notes.some(n => n.id === cur)) cur = (list[0] || {}).id || null;
+    const n = NOTES.data.notes.find(x => x.id === cur);
+    const lines = n ? n.body.split('\n') : [];
+    const show = n && (!n.secret || shown.has(n.id));
+    body.innerHTML = `
+      <div class="trow nbar"><span class="nok">${ic('lock')}Unlocked</span><span class="thint" id="nSaved">Encrypted in ${esc(NOTES.dir)}</span>
+        <span style="margin-left:auto"></span><button class="btn sm" id="nMore">Options</button><button class="btn sm" id="nLock">${ic('lock')}Lock</button></div>
+      <div class="nmain">
+        <div class="nside"><input id="nFind" placeholder="Search notes" value="${esc(query)}" spellcheck="false"><div class="nlist">${list.map(x => `<button class="nitem${x.id === cur ? ' on' : ''}" data-n="${x.id}">${x.secret ? ic('eye') : ''}<span>${esc(x.title || 'Untitled')}</span></button>`).join('') || `<p class="thint" style="padding:8px">${query ? 'No notes match.' : 'No notes yet.'}</p>`}</div>
+          <button class="btn sm" id="nNew">${ic('plus')}New note</button></div>
+        <div class="nview">${n ? `
+          <div class="trow"><input id="nTitle" class="ntitle" value="${esc(n.title)}" placeholder="Title" spellcheck="false">
+            <label class="ncheck" title="Hide the text until you click Show, and clear copies from the clipboard after 30 seconds"><input type="checkbox" id="nSecret" ${n.secret ? 'checked' : ''}>Secret</label>
+            <button class="btn sm" id="nCopyAll">${ic('copy')}Copy all</button>
+            <button class="btn sm" id="nEdit">${editing ? 'Done' : 'Edit'}</button>
+            <button class="btn sm danger" id="nDel" title="Delete this note">${ic('trash')}</button></div>
+          ${editing ? `<textarea id="nBody" class="nbody" spellcheck="false" placeholder="One command, path or snippet per line. Each line gets its own copy button.">${esc(n.body)}</textarea>`
+            : `<div class="nlines">${n.secret && !show ? `<div class="nhidden">${ic('eye')}This note is secret. <button class="btn sm" id="nShow">Show</button> Copy buttons work without showing it.</div>` : ''}
+              ${lines.map((l, i) => l.trim() ? `<div class="nline" data-l="${i}"><span>${show ? esc(l) : '••••••••••'}</span><button class="iconbtn" title="Copy this line">${ic('copy')}</button></div>` : '<div class="nsp"></div>').join('') || '<p class="thint">Empty. Click Edit to write.</p>'}</div>`}` : '<p class="thint">Create a note to get started.</p>'}</div>
+      </div>`;
+    $w('#nLock').onclick = () => { notesSave(true); invoke('notes_lock'); notesLocked(); toast('Notes locked'); };
+    $w('#nMore').onclick = e => { const r = e.target.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, [
+      {label:'Change password…', icon:'lock', run:drawNewPassword},
+      {label:'Forget the password on this PC', icon:'x', run:() => invoke('notes_forget').then(() => toast('Forgotten. Files asks for the password next time.'))},
+      {label:'Open the notes folder', icon:'folder', run:() => { closeModal(); go(NOTES.dir); }}]); };
+    $w('#nFind').oninput = e => { query = e.target.value.toLowerCase(); const pos = e.target.selectionStart; drawNotes(); const f = $w('#nFind'); f.focus(); f.setSelectionRange(pos, pos); };
+    $w('#nNew').onclick = () => { const x = {id:noteId(), title:'', body:'', secret:false, updated:Date.now()}; NOTES.data.notes.push(x); cur = x.id; editing = true; query = ''; notesSave(); drawNotes(); $w('#nTitle').focus(); };
+    w.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { cur = b.dataset.n; editing = false; drawNotes(); notesTouch(); });
+    if (!n) return;
+    const touch = () => { n.updated = Date.now(); notesSave(); notesTouch(); };
+    $w('#nTitle').oninput = e => { n.title = e.target.value; touch(); const it = w.querySelector(`[data-n="${n.id}"] span`); if (it) it.textContent = n.title || 'Untitled'; };
+    $w('#nSecret').onchange = e => { n.secret = e.target.checked; shown.delete(n.id); touch(); drawNotes(); };
+    $w('#nCopyAll').onclick = () => notesCopy(n.body, n.secret, `Copied “${n.title || 'note'}”`);
+    $w('#nEdit').onclick = () => { editing = !editing; drawNotes(); if (editing) $w('#nBody').focus(); };
+    $w('#nDel').onclick = () => modal({title:`Delete “${n.title || 'Untitled'}”?`, body:'The note is removed from your encrypted notes. This can’t be undone.', confirm:'Delete', danger:true, run:() => {
+      NOTES.data.notes = NOTES.data.notes.filter(x => x !== n); cur = null; notesSave(true); openNotes(); }});
+    if ($w('#nBody')) $w('#nBody').oninput = e => { n.body = e.target.value; touch(); };
+    if ($w('#nShow')) $w('#nShow').onclick = () => { shown.add(n.id); drawNotes(); };
+    w.querySelectorAll('.nline').forEach(r => r.onclick = () => notesCopy(lines[+r.dataset.l].trim(), n.secret, 'Line copied'));
+  }
+  w.render();
 }
 
 /* Git window: the everyday Git commands for the repository the folder is in. */
@@ -4187,6 +4393,8 @@ function renderPalette(){
   const placeRows = places.filter(p => { const k = lc(p.path); if (seen.has(k)) return false; seen.add(k); return true; })
     .map(p => ({...p, s:q ? Math.max(fuzzy(p.label, q), fuzzy(p.path, q) ? 1 : 0) : 1})).filter(p => p.s).sort((a, b) => b.s - a.s).slice(0, q ? 7 : 6);
   placeRows.forEach(p => rows.push({group:'Places and recent folders', label:p.label, sub:p.path, icon:p.icon, run:() => go(p.path)}));
+  if (q && NOTES.data) NOTES.data.notes.filter(n => fuzzy(n.title || '', q) || (q.length > 2 && /^notes?\b/.test(q))).slice(0, 6)
+    .forEach(n => rows.push({group:'Notes (Enter copies)', label:n.title || 'Untitled', sub:n.secret ? 'Secret' : n.body.split('\n')[0].slice(0, 60), icon:'copy', run:() => notesCopy(n.body, n.secret, `Copied “${n.title || 'note'}”`)}));
   if (q) ITEMS.filter(e => !e.trashId).map(e => ({e, s:fuzzy(e.name, q)})).filter(x => x.s).sort((a, b) => b.s - a.s).slice(0, 8)
     .forEach(({e}) => rows.push({group:'In this location', label:e.name, sub:parentOf(e.path) || '', glyph:glyph(e), run:() => { selectKeys([e.key]); if (e.dir) go(e.path); }}));
   commands().map(c => ({...c, s:q ? fuzzy(c.label, q) : 1})).filter(c => c.s).sort((a, b) => b.s - a.s).slice(0, q ? 5 : 8)

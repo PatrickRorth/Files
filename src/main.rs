@@ -11,6 +11,7 @@ mod gitstat;
 mod queue;
 mod identity;
 mod network;
+mod notes;
 mod shell;
 mod terminal;
 mod tools;
@@ -1321,6 +1322,66 @@ async fn git_set_identity(root: String, name: String, email: String) -> Res<()> 
     blocking(move || gitops::set_identity(&root, &name, &email)).await
 }
 
+/// Encrypted notes on the network drive (see src/notes.rs).
+#[tauri::command]
+async fn notes_status() -> Res<notes::Status> {
+    blocking(move || Ok(notes::status(notes::DIR))).await
+}
+
+#[tauri::command]
+async fn notes_setup(password: String, remember: bool) -> Res<String> {
+    blocking(move || notes::setup(notes::DIR, &password, remember)).await
+}
+
+#[tauri::command]
+async fn notes_unlock(password: Option<String>, recovery: Option<String>, remember: bool) -> Res<notes::Unlocked> {
+    blocking(move || notes::unlock(notes::DIR, password.as_deref(), recovery.as_deref(), remember)).await
+}
+
+#[tauri::command]
+async fn notes_save(json: String) -> Res<()> {
+    blocking(move || notes::save(&json)).await
+}
+
+#[tauri::command]
+async fn notes_touch() -> Res<()> {
+    blocking(notes::touch).await
+}
+
+#[tauri::command]
+fn notes_lock() {
+    notes::lock();
+}
+
+#[tauri::command]
+async fn notes_forget() -> Res<()> {
+    blocking(move || {
+        notes::forget(notes::DIR);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn notes_change_password(password: String, remember: bool) -> Res<()> {
+    blocking(move || notes::change_password(&password, remember)).await
+}
+
+/// Puts a secret on the clipboard, kept out of the clipboard history, and clears it after `seconds`
+/// if it's still there.
+#[tauri::command]
+async fn clip_secret(text: String, seconds: u64) -> Res<()> {
+    blocking(move || {
+        notes::clip_secret(&text)?;
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(seconds.clamp(5, 600)));
+            notes::clip_clear_if(&text);
+        });
+        Ok(())
+    })
+    .await
+}
+
 /// Attributes, dates and photo taken dates of these items.
 #[tauri::command]
 async fn attrs_info(paths: Vec<String>) -> Res<Vec<tools::attrs::Info>> {
@@ -1988,6 +2049,15 @@ fn main() {
             grep_search,
             attrs_info,
             git_status,
+            notes_status,
+            notes_setup,
+            notes_unlock,
+            notes_save,
+            notes_touch,
+            notes_lock,
+            notes_forget,
+            notes_change_password,
+            clip_secret,
             git_info,
             git_diff,
             git_stage,

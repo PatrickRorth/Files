@@ -117,6 +117,21 @@ ZIPs open read-only. Right-click a ZIP for Extract here or Extract to “name\�
 “name.zip”; these run in the copy queue. 7z, rar and tar archives extract through 7-Zip if it's installed,
 otherwise through Windows' own tar.
 
+## Encrypted notes
+
+Tools → Notes (or Ctrl+K, "Notes"). Notes are stored only on the `H:` network drive, in `H:\Files`:
+`notes.vault` (the notes, AES-256-GCM) and `notes.key` (the key, wrapped by your password through Argon2id).
+The folder is fixed and can't be changed. Nothing readable is written to the PC.
+
+- **New PC:** connect `H:`, open Notes, type your password. Your notes are there.
+- **Lost PC or no `H:`:** the notes don't open. The PC never had the key file.
+- **Another Windows user on your PC:** can't read them. "Remember on this PC" is protected by your Windows login
+  (DPAPI), and it's useless without `notes.key` on `H:`.
+- **Forgot the password:** use the recovery code shown once at setup, then pick a new password.
+- **Copy-paste:** every line has a copy button, Ctrl+K finds a note by title and Enter copies it. Lines of a
+  Secret note are hidden, kept out of the Win+V clipboard history, and cleared from the clipboard after 30 seconds.
+- **Auto-lock:** after 15 minutes without use, and within 30 seconds of `H:` disconnecting.
+
 ## Tools
 
 The wrench button in the toolbar, the command palette (Ctrl+K) and right-click → Tools open these:

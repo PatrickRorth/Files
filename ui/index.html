@@ -299,7 +299,30 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .gchip{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:7px;background:var(--bg);border:1px solid var(--line);font-size:12px;color:var(--fg2);cursor:pointer;white-space:nowrap}
 .gchip .ic{width:13px;height:13px}
 .gchip .gn{color:#c98a1b;font-weight:600}
-.tool.git .tool-body,.tool.notes .tool-body{flex:1}
+.tool.git .tool-body,.tool.notes .tool-body,.tool.versions .tool-body{flex:1}
+.vhead{flex-wrap:wrap}
+.vmain{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-height:0;flex:1}
+.vmain.adv{grid-template-columns:minmax(0,1fr) 300px}
+.vlist{overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px;min-height:160px}
+.vrow{display:grid;grid-template-columns:1fr auto;gap:2px 10px;width:100%;border:0;background:none;color:var(--fg);font:inherit;text-align:left;padding:8px 10px;border-radius:8px;cursor:pointer}
+.vrow:hover{background:var(--hover)}.vrow.on{background:var(--sel)}
+.vdate{font-weight:600;font-size:13px}
+.vmeta{grid-column:1/-1;font-size:12px;color:var(--fg2)}
+.vempty{padding:18px;color:var(--fg2);font-size:13px;line-height:1.5}
+.vadv{display:flex;flex-direction:column;gap:10px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:12px;min-height:0}
+.vadv h4{margin:6px 0 0;font-size:13px}
+.vadv p{margin:0}
+.vadv select,.vadv input[readonly]{height:30px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--fg);padding:0 8px;font:inherit;font-size:12px}
+.vrps{display:flex;flex-direction:column;gap:4px}
+.vrp{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;padding:3px 0 3px 8px;border-bottom:1px solid var(--line)}
+.vacts{flex-wrap:wrap}
+.vcmp{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px;min-height:0;max-height:40%}
+.vcmplist{overflow:auto;display:flex;flex-direction:column;gap:2px}
+.vd{display:grid;grid-template-columns:auto 110px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:12.5px;padding:4px 6px;border-radius:6px}
+.vd:hover{background:var(--hover)}
+.vd .vrel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--f-mono);font-size:12px}
+.vd.removed .vst{color:var(--danger)}.vd.added .vst{color:#2f9e5b}.vd.changed .vst{color:#c98a00}
+.notice .ic{width:14px;height:14px;color:var(--accent)}
 .nlock{max-width:420px;margin:24px auto;display:flex;flex-direction:column;gap:12px;text-align:left}
 .nlock > .ic{width:28px;height:28px;color:var(--accent)}
 .nlock h3{margin:0;font-size:17px}
@@ -1100,6 +1123,9 @@ function hl(name, q){
 const driveName = d => !WIN ? d.label : d.remote ? `${baseName(d.remote)} (${serverOf(d.remote)}) (${d.letter}:)` : `${d.label} (${d.letter}:)`;
 function displayName(p){
   if (!isPath(p)) return locName(p);
+  // A snapshot root (H:\@GMT-2026.12.05-08.00.00) shows as its date.
+  const gm = /(?:^|\\)@GMT-(\d{4})\.(\d\d)\.(\d\d)-(\d\d)\.(\d\d)\.(\d\d)\\?$/.exec(p);
+  if (gm) return 'Version from ' + ffmt.format(new Date(Date.UTC(+gm[1], gm[2] - 1, +gm[3], +gm[4], +gm[5], +gm[6])));
   if (isRoot(p) && !isShare(p)){ const d = S.drives.find(x => samePath(x.path, p)); return d ? driveName(d) : p; }
   return baseName(p);
 }
@@ -1321,6 +1347,7 @@ async function refresh(opt = {}){
   const watchPath = isPath(loc) && !q && !err && !curId() ? loc : null;
   if (watchPath !== S.watching){ S.watching = watchPath; invoke('watch_dir', {path:watchPath}).catch(() => {}); }
   S.raw = raw; S.error = err; S.loading = false;
+  snapCheck(loc);
   if (!opt.keep) S.limit = 1500;
   render();
   const op = otherPane();
@@ -1527,6 +1554,7 @@ function renderNotice(){
   else if (G.loc && t.q && G.q === t.q.trim() && samePath(G.loc, t.loc)) html = grepNotice();
   else if (S.loading && t.q) html = `<span class="spin"></span><span>Searching ${esc(displayName(t.loc))} and its subfolders…</span>`;
   else if (S.loading) html = `<span class="spin"></span><span>Loading…</span>`;
+  else if (SNAP.o && SNAP.loc === t.loc && !t.q) html = snapNotice();
   else if (t.q && isPath(t.loc)){
     html = `<span>Searched names in ${esc(displayName(t.loc))} and its subfolders.</span>`;
     if (S.raw.length >= 1000) html += `<span>Showing the first 1,000 matches. Type more to narrow it down.</span>`;
@@ -2324,6 +2352,7 @@ function buildItemMenu(es, sh){
   if (curFolder() && !fixed && !es.some(e => e.drive || e.place)) items.push({label:one ? `Compress to “${(archStem(one.name).replace(/\.[^.]+$/, '') || one.name)}.zip”` : `Compress to “${baseName(curFolder())}.zip”`, icon:'box', run:() => compressSel(es)});
   const tl = toolItemsFor(es);
   if (tl.length) items.push({label:'Tools', icon:'wrench', children:tl});
+  items.push(...versionsItemsFor(es));
   items.push('-');
   // Edit
   if (!fixed){
@@ -2608,6 +2637,7 @@ const TOOLS = [
   {id:'locks', label:'Who is using this file?', icon:'lock', open:ctx => openLocks(ctx)},
   {id:'rename', label:'Rename many', icon:'pencil', open:ctx => openRenamer(ctx)},
   {id:'notes', label:'Notes', icon:'lock', open:() => openNotes()},
+  {id:'versions', label:'Previous versions', icon:'clock', open:ctx => openVersions(ctx)},
   {id:'git', label:'Git', icon:'branch', open:ctx => openGit(ctx)},
   {id:'attrs', label:'Attributes and dates', icon:'clock', open:ctx => openAttrs(ctx)},
   {id:'dupes', label:'Find duplicates', icon:'copy', open:ctx => openDupes(ctx)},
@@ -3025,6 +3055,153 @@ function openRenamer(ctx = {}){
     } catch (e){ err(e); $w('#rGo').disabled = false; }
   };
   draw(); v('rFind').focus();
+}
+
+/* Previous versions (src/versions.rs): server snapshots on shares and H:, local restore points (admin). */
+const SNAP = {loc:null, o:null};
+const vParent = p => isShare(p) || isRoot(p) || isServer(p) ? null : parentOf(p);
+const vWhen = t => ffmt.format(new Date(t));
+const vAgo = t => { const d = Math.floor((Date.now() - t) / DAY); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 60 ? `${d} days ago` : `${Math.round(d / 30)} months ago`; };
+// Checks whether the folder being shown is inside a snapshot, for the read-only notice.
+function snapCheck(loc){
+  if (!isPath(loc) || !/@GMT-|GLOBALROOT/i.test(loc)){ if (SNAP.loc){ SNAP.loc = null; SNAP.o = null; } return; }
+  if (SNAP.loc === loc) return;
+  SNAP.loc = loc; SNAP.o = null;
+  invoke('versions_origin', {path:loc}).then(o => { if (SNAP.loc === loc){ SNAP.o = o; renderNotice(); } }).catch(() => {});
+}
+function snapNotice(){
+  const o = SNAP.o;
+  return `${ic('clock')}<span>You’re looking at <b>${esc(o.original)}</b> as it was on <b>${esc(vWhen(o.time))}</b>. Read-only.</span>
+    <button class="btn sm primary" data-act="snap-restore">Restore selected</button><button class="btn sm" data-act="snap-current">Open the current folder</button>`;
+}
+// Copies items out of a snapshot back to where they belong; the copy queue asks about each conflict.
+function snapRestore(paths){
+  const o = SNAP.o; if (!o || !paths.length) return toast('Select the files or folders to restore first.');
+  queueJob(paths, o.original, 'copy').then(ok => { if (ok) toast(`Restoring ${plural(paths.length, 'item')} to ${o.original}`); });
+}
+function versionsItemsFor(es){
+  return es.length === 1 && isPath(es[0].path) && !es[0].trashId && !es[0].drive && !inZip(es[0].path) ? [{label:'Previous versions…', icon:'clock', run:() => openTool('versions', {path:es[0].path})}] : [];
+}
+async function openVersions(ctx){
+  const path = (ctx && ctx.path) || T().loc;
+  if (!isPath(path)) return toast('Open a folder first.');
+  const name = baseName(path) || path;
+  const w = toolWindow(`Previous versions of “${name}”`, 'clock', '<div class="thint">Looking for previous versions…</div>');
+  w.classList.add('wide', 'versions');
+  const body = w.querySelector('.tool-body'), $w = q => w.querySelector(q);
+  let L = null, sel = null, adv = false, all = false, mode = 'replace', cmp = null, local = null;
+  async function load(){
+    try { L = await invoke('versions_list', {path}); } catch (e){ body.innerHTML = `<p class="thint">${esc(String(e))}</p>`; return; }
+    if (L.kind === 'local') local = await invoke('versions_local').catch(() => null);
+    if (!w.isConnected) return;
+    const shown = vis();
+    if (!shown.some(v => v.id === sel)) sel = (shown[0] || {}).id || null;
+    draw();
+  }
+  const vis = () => L ? L.versions.filter(v => v.exists && (all || v.changed)) : [];
+  const cur = () => L && L.versions.find(v => v.id === sel);
+  function emptyText(){
+    if (L.kind === 'none') return 'Previous versions aren’t available for this location.';
+    if (L.needsAdmin) return `Windows keeps restore points of this PC’s own drives, but looking them up needs admin once. After that, Files remembers them.<div class="trow" style="margin-top:10px"><button class="btn primary" id="vScan">${ic('shield')}Look for restore points</button></div>`;
+    if (L.versions.some(v => v.exists)) return 'All snapshots have the same version as now. Turn on “Show every snapshot” under Advanced to see them anyway.';
+    if (L.kind === 'server') return L.versions.length ? `The file server has ${plural(L.versions.length, 'snapshot')}, but this item isn’t in any of them. It may be newer than the oldest snapshot.` : 'The file server has no snapshots of this location.';
+    return local && local.shadows.length ? 'No restore point has this item.' : 'There are no restore points on this drive. You can make one under Advanced.';
+  }
+  function draw(){
+    const list = vis(), v = cur(), c = L.current;
+    body.innerHTML = `
+      <div class="trow vhead"><span class="thint">${esc(path)}</span><span class="thint">${c ? `Now: ${c.dir ? 'folder' : fmtSize(c.size)} · changed ${esc(fmtRel(c.modified))}` : 'Doesn’t exist now (deleted)'}</span>
+        <span style="margin-left:auto"></span><button class="btn sm${adv ? ' on' : ''}" id="vAdv">${ic('more')}Advanced</button></div>
+      <div class="vmain${adv ? ' adv' : ''}">
+        <div class="vlist">${list.length ? list.map(x => `<button class="vrow${x.id === sel ? ' on' : ''}" data-v="${esc(x.id)}">
+            <span class="vdate">${esc(vWhen(x.time))}</span><span class="thint">${vAgo(x.time)}${x.changed ? '' : ' · same as newer'}</span>
+            <span class="vmeta">${x.dir ? 'Folder' : fmtSize(x.size)} · modified ${esc(fmtRel(x.modified))}</span></button>`).join('')
+          : `<div class="vempty">${emptyText()}</div>`}</div>
+        ${adv ? advPanel(v) : ''}
+      </div>
+      ${v ? `<div class="trow vacts">
+        <button class="btn" id="vOpen">${ic('open')}${v.dir ? 'Open and browse' : 'Open'}</button>
+        <button class="btn primary" id="vRestore">${ic('restore')}Restore</button>
+        <button class="btn" id="vCopy" title="Copy this version, then paste it anywhere with Ctrl+V">${ic('copy')}Copy</button>
+        ${v.dir ? `<button class="btn" id="vCmp">${ic('shield')}Compare with now</button>` : (c && !c.dir ? `<button class="btn" id="vCmpF">${ic('shield')}Compare with now</button>` : '')}
+        <span class="thint" id="vMsg"></span></div>` : ''}
+      ${cmp ? cmpView() : ''}`;
+    wire();
+  }
+  function advPanel(v){
+    const rp = L.kind === 'local' || L.kind === 'none';
+    const drive = /^[A-Za-z]:/.test(path) ? path.slice(0, 2).toUpperCase() + '\\' : '';
+    const st = local && local.storage.find(s => s.drive.toUpperCase() === drive);
+    return `<div class="vadv">
+      <label class="ncheck"><input type="checkbox" id="vAll" ${all ? 'checked' : ''}>Show every snapshot (also unchanged)</label>
+      <label class="tfield"><span>Restore does</span><select id="vMode">
+        <option value="replace"${mode === 'replace' ? ' selected' : ''}>Replace (current one to Recycle Bin)</option>
+        <option value="merge"${mode === 'merge' ? ' selected' : ''}>Merge (ask about each conflict)</option>
+      </select></label>
+      ${v ? `<label class="tfield"><span>Path of this version</span><div class="trow"><input readonly value="${esc(v.path)}" spellcheck="false" style="flex:1"><button class="btn sm" id="vPath">${ic('copy')}</button></div></label>
+        <p class="thint">Source: ${v.source === 'server' ? 'file server snapshot' : 'restore point on this PC'} · ${esc(v.id)}</p>` : ''}
+      <p class="thint">${L.versions.length} snapshot${L.versions.length === 1 ? '' : 's'} in total, ${L.versions.filter(x => x.exists).length} with this item, ${L.versions.filter(x => x.exists && x.changed).length} different.</p>
+      ${rp && drive ? `<h4>Restore points on ${esc(drive)}</h4>
+        ${local && local.scanned ? `<div class="vrps">${local.shadows.filter(s => s.drive.toUpperCase() === drive).map(s => `<div class="vrp"><span>${esc(vWhen(s.time))}</span><button class="btn sm danger" data-del="${esc(s.id)}" title="Delete this restore point">${ic('trash')}</button></div>`).join('') || '<p class="thint">None.</p>'}</div>
+          ${st ? `<p class="thint">Space used: ${fmtSize(st.used)} of ${st.max > 1e15 ? 'no limit' : fmtSize(st.max)}</p>` : ''}
+          <p class="thint">Last looked up ${esc(fmtRel(local.scanned))}.</p>` : '<p class="thint">Not looked up yet.</p>'}
+        <div class="trow"><button class="btn sm" id="vRescan">${ic('shield')}Refresh</button><button class="btn sm" id="vCreate">${ic('plus')}Make a restore point now</button></div>
+        <p class="thint">These need admin: Windows asks first.</p>` : ''}
+    </div>`;
+  }
+  function cmpView(){
+    if (cmp === 'loading') return '<div class="vcmp"><p class="thint"><span class="spin"></span> Comparing…</p></div>';
+    const lab = {removed:'Deleted since', added:'New since', changed:'Changed since'};
+    const rows = cmp.diffs;
+    return `<div class="vcmp"><div class="trow"><b>Compared with now</b><span class="thint">${rows.length ? plural(rows.length, 'difference') : 'No differences'} · ${plural(cmp.same, 'item')} the same${cmp.truncated ? ' · stopped at 50,000 items' : ''}</span>
+      <span style="margin-left:auto"></span>${rows.some(r => r.state !== 'added') ? '<button class="btn sm primary" id="vCmpRestore">Restore checked</button>' : ''}<button class="btn sm" id="vCmpClose">Close</button></div>
+      <div class="vcmplist">${rows.map((r, i) => `<label class="vd ${r.state}"><input type="checkbox" data-d="${i}" ${r.state === 'added' ? 'disabled' : r.state === 'removed' ? 'checked' : ''}><span class="vst">${lab[r.state]}</span><span class="vrel">${esc(r.rel)}${r.dir ? '\\' : ''}</span><span class="thint">${r.state === 'changed' ? `${fmtSize(r.oldSize)} → ${fmtSize(r.size)}` : r.dir ? 'folder' : fmtSize(r.size || r.oldSize)}</span></label>`).join('')}</div></div>`;
+  }
+  async function admin(action, arg){
+    const m = $w('#vMsg'); if (m) m.textContent = 'Waiting for admin permission…';
+    try { local = await invoke('versions_admin', {action, arg:arg || null}); toast(action === 'create' ? 'Restore point made' : action === 'delete' ? 'Restore point deleted' : 'Restore points looked up'); }
+    catch (e){ const s = String(e); toast(s.replace(/^CANCELLED:\s*/, ''), !/^CANCELLED/.test(s)); }
+    load();
+  }
+  function restore(v){
+    const target = vParent(path);
+    if (mode === 'merge' || !target || !L.current){
+      if (!target) return queueJob([v.path], path, 'copy').then(ok => ok && toast('Restoring into ' + path));
+      return queueJob([v.path], target, 'copy').then(ok => ok && toast(`Restoring “${name}” from ${vWhen(v.time)}`));
+    }
+    modal({title:`Restore “${name}” from ${vWhen(v.time)}?`, body:`The current ${L.current.dir ? 'folder' : 'file'} goes to the Recycle Bin, and the version from ${vWhen(v.time)} takes its place. You can get the current one back from the Recycle Bin.`, confirm:'Restore', run:async () => {
+      try { await invoke('trash_items', {paths:[path]}); } catch (e){ return err(e); }
+      if (await queueJob([v.path], target, 'copy')) toast(`Restoring “${name}” from ${vWhen(v.time)}`);
+    }});
+  }
+  function wire(){
+    $w('#vAdv').onclick = () => { adv = !adv; draw(); };
+    w.querySelectorAll('[data-v]').forEach(b => { b.onclick = () => { sel = b.dataset.v; cmp = null; draw(); }; b.ondblclick = () => $w('#vOpen') && $w('#vOpen').click(); });
+    if ($w('#vScan')) $w('#vScan').onclick = () => admin('scan');
+    if ($w('#vAll')) $w('#vAll').onchange = e => { all = e.target.checked; draw(); };
+    if ($w('#vMode')) $w('#vMode').onchange = e => { mode = e.target.value; };
+    if ($w('#vPath')) $w('#vPath').onclick = () => copyText(cur().path, 'Path copied');
+    if ($w('#vRescan')) $w('#vRescan').onclick = () => admin('scan');
+    if ($w('#vCreate')) $w('#vCreate').onclick = () => admin('create', path.slice(0, 2).toUpperCase() + '\\');
+    w.querySelectorAll('[data-del]').forEach(b => b.onclick = () => modal({title:'Delete this restore point?', body:'Windows removes it for the whole drive. This can’t be undone.', confirm:'Delete', danger:true, run:() => admin('delete', b.dataset.del)}));
+    const v = cur(); if (!v) return;
+    $w('#vOpen').onclick = () => { if (v.dir){ closeModal(); newTabAt(v.path); } else invoke('open_path', {path:v.path, trustCloud:SET.trustCloud}).catch(err); };
+    $w('#vRestore').onclick = () => restore(v);
+    $w('#vCopy').onclick = () => invoke('clipboard_set', {paths:[v.path], cut:false}).then(() => { S.clip = {mode:'copy', paths:[v.path]}; toast(`Version from ${vWhen(v.time)} copied. Paste it anywhere with Ctrl+V.`); }).catch(err);
+    if ($w('#vCmpF')) $w('#vCmpF').onclick = () => { closeModal(); openTool('hash', {path, path2:v.path}); };
+    if ($w('#vCmp')) $w('#vCmp').onclick = async () => { cmp = 'loading'; draw(); try { cmp = await invoke('versions_compare', {current:path, version:v.path}); } catch (e){ cmp = null; err(e); } if (w.isConnected) draw(); };
+    if ($w('#vCmpClose')) $w('#vCmpClose').onclick = () => { cmp = null; draw(); };
+    if ($w('#vCmpRestore')) $w('#vCmpRestore').onclick = async () => {
+      const picks = [...w.querySelectorAll('[data-d]:checked')].map(c => cmp.diffs[+c.dataset.d]).filter(r => r.state !== 'added');
+      if (!picks.length) return toast('Check the items to restore.');
+      // Group by target folder so each folder is one copy job.
+      const by = new Map();
+      for (const r of picks){ const dir = vParent(path + '\\' + r.rel) || path; if (!by.has(dir)) by.set(dir, []); by.get(dir).push(v.path + '\\' + r.rel); }
+      for (const [dir, ps] of by) await queueJob(ps, dir, 'copy');
+      toast(`Restoring ${plural(picks.length, 'item')}`);
+    };
+  }
+  load();
 }
 
 /* Encrypted notes (src/notes.rs): key file and notes on the network drive, nothing readable on this PC. */
@@ -4442,6 +4619,8 @@ function act(name, arg, el){
     }
     case 'fold': { const c = SET.collapsed; SET.collapsed = c.includes(arg) ? c.filter(x => x !== arg) : [...c, arg]; persist(); renderSide(); break; }
     case 'grep-stop': grepStop(); break;
+    case 'snap-restore': snapRestore(selected().map(e => e.path)); break;
+    case 'snap-current': if (SNAP.o) go(SNAP.o.original); break;
     case 'clear-search': grepStop(); T().q = ''; $('#search').value = ''; refresh(); break;
     case 'refresh': refresh({keep:true}); break;
     case 'up': goUp(); break;

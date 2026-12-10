@@ -117,6 +117,21 @@ ZIPs open read-only. Right-click a ZIP for Extract here or Extract to “name\�
 “name.zip”; these run in the copy queue. 7z, rar and tar archives extract through 7-Zip if it's installed,
 otherwise through Windows' own tar.
 
+## Previous versions
+
+Right-click a file or folder → **Previous versions…** (or Tools → Previous versions for the open folder). Like
+File Explorer's Previous Versions tab, it lists the versions Windows has kept:
+
+- **Network drives and shares** (like `H:`): the file server's snapshots. No admin needed.
+- **This PC's own drives**: restore points (shadow copies). Looking them up needs admin once; Files remembers
+  the list after that.
+
+Pick a date, then **Open** (folders open in a new tab, read-only, with a banner and **Restore selected**),
+**Restore** (the current one goes to the Recycle Bin), **Copy** (paste it anywhere), or **Compare with now**
+(folders: what was deleted, added or changed since, with checkboxes to restore). Only versions that differ are
+listed. **Advanced** shows every snapshot, Merge restore (asks about each conflict), the snapshot path, and for
+local drives: make or delete restore points and see the space they use.
+
 ## Encrypted notes
 
 Tools → Notes (or Ctrl+K, "Notes"). Notes are stored only on the `H:` network drive, in `H:\Files`:

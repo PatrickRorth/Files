@@ -290,3 +290,9 @@ Total: roughly 40–45 hours.
   after 15 min idle or when `H:` goes away, copy per line, Secret notes masked and cleared from the clipboard
   after 30 s. Tested with a temporary `subst H:`: setup, notes saved encrypted (no plaintext on H:), remembered
   unlock after restart, Ctrl+K copy, clipboard cleared, auto-lock when H: was removed. 2 Rust tests.
+- 2026-12-10: extra: Previous versions (`src/versions.rs`, right-click → Previous versions…). Server snapshots
+  via FSCTL_SRV_ENUMERATE_SNAPSHOTS and `@GMT-` paths, local shadow copies via one UAC prompt (list cached in
+  %LOCALAPPDATA%\Files\shadows.json), restore (replace or merge), copy, compare folder with a version, read-only
+  banner when browsing a snapshot. Tested with FILES_TEST_SNAPSHOTS fake snapshots: easy list hides unchanged
+  versions, replace restore (old one in the Recycle Bin), compare + restore a deleted file, banner restore with
+  the conflict dialog. Not tested here (no share snapshots, no admin): real H: snapshots and local restore points.

@@ -12,6 +12,7 @@ mod queue;
 mod identity;
 mod network;
 mod notes;
+mod versions;
 mod shell;
 mod terminal;
 mod tools;
@@ -1322,6 +1323,43 @@ async fn git_set_identity(root: String, name: String, email: String) -> Res<()> 
     blocking(move || gitops::set_identity(&root, &name, &email)).await
 }
 
+/// Previous versions of a file or folder (server snapshots, local restore points). See src/versions.rs.
+#[tauri::command]
+async fn versions_list(path: String) -> Res<versions::Listing> {
+    blocking(move || Ok(versions::list(&path))).await
+}
+
+/// If the path is inside a snapshot: the live path and when the snapshot was taken.
+#[tauri::command]
+async fn versions_origin(path: String) -> Res<Option<versions::Origin>> {
+    blocking(move || Ok(versions::origin(&path))).await
+}
+
+#[tauri::command]
+async fn versions_compare(current: String, version: String) -> Res<versions::Comparison> {
+    blocking(move || Ok(versions::compare(&current, &version))).await
+}
+
+/// Local restore points: the remembered list (no admin).
+#[tauri::command]
+async fn versions_local() -> Res<versions::Scan> {
+    blocking(|| Ok(versions::cached())).await
+}
+
+/// Local restore points through one UAC prompt: "scan", "create" (arg = drive) or "delete" (arg = id).
+#[tauri::command]
+async fn versions_admin(action: String, arg: Option<String>) -> Res<versions::Scan> {
+    blocking(move || {
+        let a = match action.as_str() {
+            "create" => versions::AdminAction::Create(arg.unwrap_or_default()),
+            "delete" => versions::AdminAction::Delete(arg.unwrap_or_default()),
+            _ => versions::AdminAction::Scan,
+        };
+        versions::admin(a)
+    })
+    .await
+}
+
 /// Encrypted notes on the network drive (see src/notes.rs).
 #[tauri::command]
 async fn notes_status() -> Res<notes::Status> {
@@ -2049,6 +2087,11 @@ fn main() {
             grep_search,
             attrs_info,
             git_status,
+            versions_list,
+            versions_origin,
+            versions_compare,
+            versions_local,
+            versions_admin,
             notes_status,
             notes_setup,
             notes_unlock,

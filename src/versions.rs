@@ -42,6 +42,8 @@ pub struct Listing {
     /// When the local restore point list was last read (ms), 0 if never.
     pub scanned: i64,
     pub current: Option<Stat>,
+    /// What Files tried, for the Advanced panel ("H:\\ is a network drive; the server listed 0 snapshots").
+    pub note: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -124,37 +126,43 @@ fn is_remote(root: &str) -> bool {
     root.starts_with("\\\\") || unsafe { GetDriveTypeW(crate::wide(root).as_ptr()) } == 4 // DRIVE_REMOTE
 }
 
-/// The @GMT tokens the file server has for this share.
+/// The @GMT tokens the file server has for the share `dir` is on. Any folder of the share works.
 #[cfg(windows)]
-fn server_tokens(root: &str) -> Result<Vec<String>, String> {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+fn server_tokens(dir: &str) -> Result<Vec<String>, String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_MORE_DATA, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, SYNCHRONIZE};
     use windows_sys::Win32::System::IO::DeviceIoControl;
     const FSCTL_SRV_ENUMERATE_SNAPSHOTS: u32 = 0x0014_4064;
     let h = unsafe {
-        CreateFileW(crate::wide(root).as_ptr(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, std::ptr::null_mut())
+        CreateFileW(crate::wide(dir).as_ptr(), FILE_LIST_DIRECTORY | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, std::ptr::null_mut())
     };
     if h == INVALID_HANDLE_VALUE {
-        return Err(format!("Files can't reach {root}."));
+        return Err(format!("couldn't open {dir} (Windows error {})", unsafe { GetLastError() }));
     }
-    let call = |buf: &mut Vec<u8>| -> bool {
+    let u32_at = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
+    // NumberOfSnapShots, NumberOfSnapShotsReturned, SnapShotArraySize, then the names. A short buffer may
+    // report ERROR_MORE_DATA and still fill in the sizes, so start big and grow once if needed.
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut result = Err(String::new());
+    for _ in 0..2 {
         let mut got = 0u32;
-        unsafe { DeviceIoControl(h, FSCTL_SRV_ENUMERATE_SNAPSHOTS, std::ptr::null(), 0, buf.as_mut_ptr() as _, buf.len() as u32, &mut got, std::ptr::null_mut()) != 0 }
-    };
-    let mut buf = vec![0u8; 16];
-    let ok = call(&mut buf);
-    let need = u32::from_le_bytes(buf[8..12].try_into().unwrap()) as usize;
-    let mut out = Vec::new();
-    if ok && need > 0 {
-        buf = vec![0u8; 12 + need + 2];
-        if call(&mut buf) {
-            let size = u32::from_le_bytes(buf[8..12].try_into().unwrap()) as usize;
-            let w: Vec<u16> = buf[12..12 + size.min(buf.len() - 12)].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-            out = String::from_utf16_lossy(&w).split('\0').filter(|s| s.starts_with("@GMT-")).map(String::from).collect();
+        let ok = unsafe { DeviceIoControl(h, FSCTL_SRV_ENUMERATE_SNAPSHOTS, std::ptr::null(), 0, buf.as_mut_ptr() as _, buf.len() as u32, &mut got, std::ptr::null_mut()) } != 0;
+        let e = if ok { 0 } else { unsafe { GetLastError() } };
+        if !ok && e != ERROR_MORE_DATA {
+            result = Err(format!("the server refused the snapshot list for {dir} (Windows error {e})"));
+            break;
         }
+        let (total, returned, size) = (u32_at(&buf, 0), u32_at(&buf, 4), u32_at(&buf, 8));
+        if returned < total && 12 + size + 2 > buf.len() {
+            buf = vec![0u8; 12 + size + 2];
+            continue;
+        }
+        let w: Vec<u16> = buf[12..(12 + size).min(buf.len())].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        result = Ok(String::from_utf16_lossy(&w).split('\0').filter(|s| s.starts_with("@GMT-")).map(String::from).collect());
+        break;
     }
     unsafe { CloseHandle(h) };
-    Ok(out)
+    result
 }
 #[cfg(not(windows))]
 fn is_remote(root: &str) -> bool {
@@ -344,7 +352,7 @@ fn run_elevated(_: &str, _: &str) -> Result<(), String> {
 /* ---------- Listing versions ---------- */
 
 /// Where a version of `rel` (relative to the share/drive root) lives in each snapshot.
-fn snapshot_paths(path: &str) -> (String, Vec<(String, i64, String, String)>, bool, i64) {
+fn snapshot_paths(path: &str) -> (String, Vec<(String, i64, String, String)>, bool, i64, String) {
     // (kind, [(id, time, path, source)], needs_admin, scanned)
     let norm = path.replace('/', "\\").trim_end_matches('\\').to_string();
     if let Some((live, snaps)) = test_roots() {
@@ -357,17 +365,40 @@ fn snapshot_paths(path: &str) -> (String, Vec<(String, i64, String, String)>, bo
                     v.push((name.clone(), t, join(&join(&snaps, &name), &rel), "server".to_string()));
                 }
             }
-            return ("server".into(), v, false, 0);
+            return ("server".into(), v, false, 0, "Test snapshots (FILES_TEST_SNAPSHOTS).".into());
         }
     }
-    let Some((root, rel)) = split_root(&norm) else { return ("none".into(), Vec::new(), false, 0) };
+    let Some((root, rel)) = split_root(&norm) else { return ("none".into(), Vec::new(), false, 0, format!("{norm} isn't on a drive or share Files can ask for versions.")) };
     if is_remote(&root) {
-        let v = server_tokens(&root)
-            .unwrap_or_default()
+        // Ask from the item's own folder first: the share root may not be readable (or may be a DFS link).
+        let item = Path::new(&norm);
+        let start = if item.is_dir() { item } else { item.parent().unwrap_or(item) };
+        let mut dirs: Vec<String> = start.ancestors().map(|d| d.to_string_lossy().into_owned()).filter(|d| d.len() >= root.len() - 1).collect();
+        if !dirs.iter().any(|d| d.eq_ignore_ascii_case(&root)) {
+            dirs.push(root.clone());
+        }
+        let mut errors = Vec::new();
+        let mut tokens = Vec::new();
+        for dir in &dirs {
+            match server_tokens(dir) {
+                Ok(t) if !t.is_empty() => {
+                    tokens = t;
+                    break;
+                }
+                Ok(_) => errors.push(format!("{dir}: 0 snapshots")),
+                Err(e) => errors.push(e),
+            }
+        }
+        let note = if tokens.is_empty() {
+            format!("{root} is a network drive. The file server listed no snapshots ({}).", errors.join("; "))
+        } else {
+            format!("{root} is a network drive. The file server lists {} snapshots.", tokens.len())
+        };
+        let v = tokens
             .into_iter()
             .filter_map(|t| gmt_time(&t).map(|time| (t.clone(), time, join(&format!("{root}{t}"), &rel), "server".to_string())))
             .collect();
-        return ("server".into(), v, false, 0);
+        return ("server".into(), v, false, 0, note);
     }
     let scan = cached();
     let v = scan
@@ -376,11 +407,12 @@ fn snapshot_paths(path: &str) -> (String, Vec<(String, i64, String, String)>, bo
         .filter(|s| s.drive.eq_ignore_ascii_case(&root))
         .map(|s| (s.id.clone(), s.time, join(&s.device, &rel), "local".to_string()))
         .collect();
-    ("local".into(), v, scan.scanned == 0, scan.scanned)
+    let note = if scan.scanned == 0 { format!("{root} is a drive on this PC. Its restore points haven't been looked up yet.") } else { format!("{root} is a drive on this PC. {} restore points on it.", scan.shadows.iter().filter(|s| s.drive.eq_ignore_ascii_case(&root)).count()) };
+    ("local".into(), v, scan.scanned == 0, scan.scanned, note)
 }
 
 pub fn list(path: &str) -> Listing {
-    let (kind, snaps, needs_admin, scanned) = snapshot_paths(path);
+    let (kind, snaps, needs_admin, scanned, note) = snapshot_paths(path);
     let current = stat(Path::new(path));
     let mut versions: Vec<Version> = snaps
         .into_iter()
@@ -407,7 +439,7 @@ pub fn list(path: &str) -> Listing {
         v.changed = v.dir || newer != Some(me);
         newer = Some(me);
     }
-    Listing { kind, versions, needs_admin, scanned, current }
+    Listing { kind, versions, needs_admin, scanned, current, note }
 }
 
 /// If `path` is inside a snapshot: the live path it shows and when the snapshot was taken.

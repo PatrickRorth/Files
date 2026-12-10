@@ -130,7 +130,8 @@ Pick a date, then **Open** (folders open in a new tab, read-only, with a banner 
 **Restore** (the current one goes to the Recycle Bin), **Copy** (paste it anywhere), or **Compare with now**
 (folders: what was deleted, added or changed since, with checkboxes to restore). Only versions that differ are
 listed. **Advanced** shows every snapshot, Merge restore (asks about each conflict), the snapshot path, and for
-local drives: make or delete restore points and see the space they use.
+local drives: make or delete restore points and see the space they use. If no versions show, Advanced (and the
+empty list) says what Files asked the server and what it answered, including the Windows error number.
 
 ## Encrypted notes
 
@@ -143,7 +144,12 @@ The folder is fixed and can't be changed. Nothing readable is written to the PC.
 - **Another Windows user on your PC:** can't read them. "Remember on this PC" is protected by your Windows login
   (DPAPI), and it's useless without `notes.key` on `H:`.
 - **Forgot the password:** use the recovery code shown once at setup, then pick a new password.
-- **Copy-paste:** every line has a copy button, Ctrl+K finds a note by title and Enter copies it. Lines of a
+- **Two kinds of note:** pick when you click New note. *Copy each line on its own* gives every line its own copy
+  button (commands, paths). *One text* shows the lines together and copies them as one piece. Switch later with
+  the drop-down next to the title.
+- **Lock:** locks right away and stays locked, also with "Remember on this PC", until you click Unlock (no
+  password needed when it's remembered).
+- **Copy-paste:** Ctrl+K finds a note by title and Enter copies it. Lines of a
   Secret note are hidden, kept out of the Win+V clipboard history, and cleared from the clipboard after 30 seconds.
 - **Auto-lock:** after 15 minutes without use, and within 30 seconds of `H:` disconnecting.
 

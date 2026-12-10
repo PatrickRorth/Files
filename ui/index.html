@@ -309,6 +309,7 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .vdate{font-weight:600;font-size:13px}
 .vmeta{grid-column:1/-1;font-size:12px;color:var(--fg2)}
 .vempty{padding:18px;color:var(--fg2);font-size:13px;line-height:1.5}
+.vnote{word-break:break-word;margin-top:8px}
 .vadv{display:flex;flex-direction:column;gap:10px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:12px;min-height:0}
 .vadv h4{margin:6px 0 0;font-size:13px}
 .vadv p{margin:0}
@@ -348,6 +349,11 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .nline:hover{border-color:var(--accent);background:var(--hover)}
 .nline span{flex:1;min-width:0;white-space:pre-wrap;word-break:break-all}
 .nline .iconbtn{flex:none}
+.ntext{display:flex;align-items:flex-start;gap:8px;padding:8px 6px 8px 10px;border:1px solid var(--line);border-radius:8px;cursor:copy}
+.ntext:hover{border-color:var(--accent);background:var(--hover)}
+.ntext pre{flex:1;min-width:0;margin:0;font:12.5px/1.5 var(--f-mono);white-space:pre-wrap;word-break:break-word}
+.ntext .iconbtn{flex:none}
+#nMode{height:28px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);color:var(--fg);padding:0 8px;font:inherit;font-size:12px;outline:none}
 .nsp{height:6px}
 .nhidden{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--fg2);padding:8px 10px;background:var(--side);border-radius:8px}
 .gtop{gap:6px}
@@ -856,6 +862,7 @@ const ICONS = {
   copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
   cut:'<circle cx="6" cy="7" r="3"/><circle cx="6" cy="17" r="3"/><path d="M8.5 8.5L20 19M8.5 15.5L20 5"/>',
   paste:'<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 11h6M9 15h4"/>',
+  note:'<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 2.5v3M15 2.5v3M8.5 10h7M8.5 13.5h7M8.5 17h4"/>',
   pencil:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   open:'<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   pin:'<path d="M9 4h6l-1 6 4 3v2H6v-2l4-3zM12 15v6"/>',
@@ -2636,7 +2643,7 @@ const TOOLS = [
   {id:'image', label:'Convert images', icon:'image', open:ctx => openImageConv(ctx)},
   {id:'locks', label:'Who is using this file?', icon:'lock', open:ctx => openLocks(ctx)},
   {id:'rename', label:'Rename many', icon:'pencil', open:ctx => openRenamer(ctx)},
-  {id:'notes', label:'Notes', icon:'lock', open:() => openNotes()},
+  {id:'notes', label:'Notes', icon:'note', open:() => openNotes()},
   {id:'versions', label:'Previous versions', icon:'clock', open:ctx => openVersions(ctx)},
   {id:'git', label:'Git', icon:'branch', open:ctx => openGit(ctx)},
   {id:'attrs', label:'Attributes and dates', icon:'clock', open:ctx => openAttrs(ctx)},
@@ -3104,7 +3111,7 @@ async function openVersions(ctx){
     if (L.kind === 'none') return 'Previous versions aren’t available for this location.';
     if (L.needsAdmin) return `Windows keeps restore points of this PC’s own drives, but looking them up needs admin once. After that, Files remembers them.<div class="trow" style="margin-top:10px"><button class="btn primary" id="vScan">${ic('shield')}Look for restore points</button></div>`;
     if (L.versions.some(v => v.exists)) return 'All snapshots have the same version as now. Turn on “Show every snapshot” under Advanced to see them anyway.';
-    if (L.kind === 'server') return L.versions.length ? `The file server has ${plural(L.versions.length, 'snapshot')}, but this item isn’t in any of them. It may be newer than the oldest snapshot.` : 'The file server has no snapshots of this location.';
+    if (L.kind === 'server') return (L.versions.length ? `The file server has ${plural(L.versions.length, 'snapshot')}, but this item isn’t in any of them. It may be newer than the oldest snapshot.` : 'The file server didn’t list any snapshots of this location.') + `<p class="thint vnote">${esc(L.note || '')}</p>`;
     return local && local.shadows.length ? 'No restore point has this item.' : 'There are no restore points on this drive. You can make one under Advanced.';
   }
   function draw(){
@@ -3140,6 +3147,7 @@ async function openVersions(ctx){
       </select></label>
       ${v ? `<label class="tfield"><span>Path of this version</span><div class="trow"><input readonly value="${esc(v.path)}" spellcheck="false" style="flex:1"><button class="btn sm" id="vPath">${ic('copy')}</button></div></label>
         <p class="thint">Source: ${v.source === 'server' ? 'file server snapshot' : 'restore point on this PC'} · ${esc(v.id)}</p>` : ''}
+      <p class="thint vnote">${esc(L.note || '')}</p>
       <p class="thint">${L.versions.length} snapshot${L.versions.length === 1 ? '' : 's'} in total, ${L.versions.filter(x => x.exists).length} with this item, ${L.versions.filter(x => x.exists && x.changed).length} different.</p>
       ${rp && drive ? `<h4>Restore points on ${esc(drive)}</h4>
         ${local && local.scanned ? `<div class="vrps">${local.shadows.filter(s => s.drive.toUpperCase() === drive).map(s => `<div class="vrp"><span>${esc(vWhen(s.time))}</span><button class="btn sm danger" data-del="${esc(s.id)}" title="Delete this restore point">${ic('trash')}</button></div>`).join('') || '<p class="thint">None.</p>'}</div>
@@ -3205,7 +3213,7 @@ async function openVersions(ctx){
 }
 
 /* Encrypted notes (src/notes.rs): key file and notes on the network drive, nothing readable on this PC. */
-const NOTES = {data:null, dir:'', saveT:0, touchAt:0, win:null, poll:0};
+const NOTES = {data:null, dir:'', saveT:0, touchAt:0, win:null, poll:0, held:false}; // held: locked with the Lock button, stays locked until you unlock
 const notesDir = () => 'H:\\Files'; // fixed in Rust too (notes::DIR)
 const noteId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 function notesLocked(msg){
@@ -3241,7 +3249,7 @@ setInterval(async () => {
   catch {}
 }, 30e3);
 async function openNotes(){
-  const w = toolWindow('Notes', 'lock', '<div class="thint">Opening…</div>');
+  const w = toolWindow('Notes', 'note', '<div class="thint">Opening…</div>');
   w.classList.add('wide', 'notes');
   NOTES.win = w;
   const body = w.querySelector('.tool-body'), $w = q => w.querySelector(q);
@@ -3257,7 +3265,7 @@ async function openNotes(){
     if (st.unlocked && !NOTES.data){ invoke('notes_lock'); st.unlocked = false; }
     if (!st.keyFile && !st.reachable) return drawGone(msg);
     if (!st.keyFile) return drawSetup();
-    if (st.remembered && !msg){
+    if (st.remembered && !msg && !NOTES.held){
       try { return opened(await invoke('notes_unlock', {password:null, recovery:null, remember:false})); }
       catch (e){ msg = String(e); }
     }
@@ -3297,18 +3305,18 @@ async function openNotes(){
     $w('#nDone').onclick = () => opened({notes:'{"notes":[]}', needsPassword:false});
   }
   function drawUnlock(msg, remembered){
-    body.innerHTML = `<div class="nlock">${ic('lock')}<h3>Your notes are locked</h3><p class="thint">Key found in ${esc(NOTES.dir)}.</p>
+    body.innerHTML = `<div class="nlock">${ic('lock')}<h3>Your notes are locked</h3><p class="thint">${remembered ? 'Your password is remembered on this PC: click Unlock, no need to type it.' : `Key found in ${esc(NOTES.dir)}.`}</p>
       <label class="tfield"><span id="nLbl">Password</span><input type="password" id="nPw" autocomplete="current-password"></label>
       <label class="ncheck"><input type="checkbox" id="nRem" ${remembered ? '' : 'checked'}>Remember on this PC</label>
       <div class="trow"><button class="btn primary" id="nGo">Unlock</button><button class="btn sm" id="nRec">Use recovery code</button><span class="thint" id="nMsg"></span></div></div>`;
     let rec = false;
-    if (msg && !/locked themselves/.test(msg)) say('#nMsg', clean(msg), !/^PASSWORD/.test(msg)); else if (msg) say('#nMsg', msg);
+    if (msg && !/locked themselves|^Locked\.$/.test(msg)) say('#nMsg', clean(msg), !/^PASSWORD/.test(msg)); else if (msg) say('#nMsg', msg);
     $w('#nPw').focus();
     $w('#nRec').onclick = () => { rec = !rec; $w('#nLbl').textContent = rec ? 'Recovery code' : 'Password'; $w('#nPw').type = rec ? 'text' : 'password'; $w('#nRec').textContent = rec ? 'Use password' : 'Use recovery code'; $w('#nPw').value = ''; $w('#nPw').focus(); };
     const go = async () => {
-      const v = $w('#nPw').value; if (!v) return;
+      const v = $w('#nPw').value; if (!v && !remembered) return;
       $w('#nGo').disabled = true; say('#nMsg', 'Unlocking…');
-      try { opened(await invoke('notes_unlock', {password:rec ? null : v, recovery:rec ? v : null, remember:$w('#nRem').checked})); }
+      try { opened(await invoke('notes_unlock', v ? {password:rec ? null : v, recovery:rec ? v : null, remember:$w('#nRem').checked} : {password:null, recovery:null, remember:false})); }
       catch (e){ $w('#nGo').disabled = false; say('#nMsg', clean(e), true); $w('#nPw').select(); }
     };
     $w('#nGo').onclick = go;
@@ -3330,6 +3338,7 @@ async function openNotes(){
     };
   }
   function opened(u){
+    NOTES.held = false;
     try { NOTES.data = JSON.parse(u.notes); } catch { NOTES.data = {notes:[]}; }
     if (!Array.isArray(NOTES.data.notes)) NOTES.data.notes = [];
     NOTES.touchAt = Date.now();
@@ -3342,6 +3351,7 @@ async function openNotes(){
     if (!cur || !NOTES.data.notes.some(n => n.id === cur)) cur = (list[0] || {}).id || null;
     const n = NOTES.data.notes.find(x => x.id === cur);
     const lines = n ? n.body.split('\n') : [];
+    const whole = n && n.mode === 'text';
     const show = n && (!n.secret || shown.has(n.id));
     body.innerHTML = `
       <div class="trow nbar"><span class="nok">${ic('lock')}Unlocked</span><span class="thint" id="nSaved">Encrypted in ${esc(NOTES.dir)}</span>
@@ -3351,25 +3361,38 @@ async function openNotes(){
           <button class="btn sm" id="nNew">${ic('plus')}New note</button></div>
         <div class="nview">${n ? `
           <div class="trow"><input id="nTitle" class="ntitle" value="${esc(n.title)}" placeholder="Title" spellcheck="false">
+            <select id="nMode" title="How the note is shown and copied"><option value="lines"${whole ? '' : ' selected'}>Copy each line</option><option value="text"${whole ? ' selected' : ''}>One text</option></select>
             <label class="ncheck" title="Hide the text until you click Show, and clear copies from the clipboard after 30 seconds"><input type="checkbox" id="nSecret" ${n.secret ? 'checked' : ''}>Secret</label>
             <button class="btn sm" id="nCopyAll">${ic('copy')}Copy all</button>
             <button class="btn sm" id="nEdit">${editing ? 'Done' : 'Edit'}</button>
             <button class="btn sm danger" id="nDel" title="Delete this note">${ic('trash')}</button></div>
-          ${editing ? `<textarea id="nBody" class="nbody" spellcheck="false" placeholder="One command, path or snippet per line. Each line gets its own copy button.">${esc(n.body)}</textarea>`
+          ${editing ? `<textarea id="nBody" class="nbody" spellcheck="false" placeholder="${whole ? 'Write or paste the text. It is shown and copied as one piece.' : 'One command, path or snippet per line. Each line gets its own copy button.'}">${esc(n.body)}</textarea>`
             : `<div class="nlines">${n.secret && !show ? `<div class="nhidden">${ic('eye')}This note is secret. <button class="btn sm" id="nShow">Show</button> Copy buttons work without showing it.</div>` : ''}
-              ${lines.map((l, i) => l.trim() ? `<div class="nline" data-l="${i}"><span>${show ? esc(l) : '••••••••••'}</span><button class="iconbtn" title="Copy this line">${ic('copy')}</button></div>` : '<div class="nsp"></div>').join('') || '<p class="thint">Empty. Click Edit to write.</p>'}</div>`}` : '<p class="thint">Create a note to get started.</p>'}</div>
+              ${whole ? (n.body.trim() ? `<div class="ntext" title="Click to copy the whole text"><pre>${show ? esc(n.body) : '••••••••••'}</pre><button class="iconbtn" title="Copy the whole text">${ic('copy')}</button></div>` : '<p class="thint">Empty. Click Edit to write.</p>')
+              : lines.map((l, i) => l.trim() ? `<div class="nline" data-l="${i}"><span>${show ? esc(l) : '••••••••••'}</span><button class="iconbtn" title="Copy this line">${ic('copy')}</button></div>` : '<div class="nsp"></div>').join('') || '<p class="thint">Empty. Click Edit to write.</p>'}</div>`}` : '<p class="thint">Create a note to get started.</p>'}</div>
       </div>`;
-    $w('#nLock').onclick = () => { notesSave(true); invoke('notes_lock'); notesLocked(); toast('Notes locked'); };
+    $w('#nLock').onclick = async () => {
+      $w('#nLock').disabled = true;
+      clearTimeout(NOTES.saveT);
+      if (NOTES.data) await invoke('notes_save', {json:JSON.stringify(NOTES.data)}).catch(() => {});
+      await invoke('notes_lock').catch(() => {});
+      NOTES.held = true; shown.clear(); editing = false;
+      notesLocked('Locked.'); toast('Notes locked');
+    };
     $w('#nMore').onclick = e => { const r = e.target.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, [
       {label:'Change password…', icon:'lock', run:drawNewPassword},
       {label:'Forget the password on this PC', icon:'x', run:() => invoke('notes_forget').then(() => toast('Forgotten. Files asks for the password next time.'))},
       {label:'Open the notes folder', icon:'folder', run:() => { closeModal(); go(NOTES.dir); }}]); };
     $w('#nFind').oninput = e => { query = e.target.value.toLowerCase(); const pos = e.target.selectionStart; drawNotes(); const f = $w('#nFind'); f.focus(); f.setSelectionRange(pos, pos); };
-    $w('#nNew').onclick = () => { const x = {id:noteId(), title:'', body:'', secret:false, updated:Date.now()}; NOTES.data.notes.push(x); cur = x.id; editing = true; query = ''; notesSave(); drawNotes(); $w('#nTitle').focus(); };
+    const newNote = mode => { const x = {id:noteId(), title:'', body:'', secret:false, mode, updated:Date.now()}; NOTES.data.notes.push(x); cur = x.id; editing = true; query = ''; notesSave(); drawNotes(); $w('#nTitle').focus(); };
+    $w('#nNew').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, [{label:'New note', header:true},
+      {label:'Copy each line on its own', icon:'copy', run:() => newNote('lines')},
+      {label:'One text, copied as a whole', icon:'note', run:() => newNote('text')}]); };
     w.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { cur = b.dataset.n; editing = false; drawNotes(); notesTouch(); });
     if (!n) return;
     const touch = () => { n.updated = Date.now(); notesSave(); notesTouch(); };
     $w('#nTitle').oninput = e => { n.title = e.target.value; touch(); const it = w.querySelector(`[data-n="${n.id}"] span`); if (it) it.textContent = n.title || 'Untitled'; };
+    $w('#nMode').onchange = e => { n.mode = e.target.value; touch(); drawNotes(); };
     $w('#nSecret').onchange = e => { n.secret = e.target.checked; shown.delete(n.id); touch(); drawNotes(); };
     $w('#nCopyAll').onclick = () => notesCopy(n.body, n.secret, `Copied “${n.title || 'note'}”`);
     $w('#nEdit').onclick = () => { editing = !editing; drawNotes(); if (editing) $w('#nBody').focus(); };
@@ -3377,6 +3400,7 @@ async function openNotes(){
       NOTES.data.notes = NOTES.data.notes.filter(x => x !== n); cur = null; notesSave(true); openNotes(); }});
     if ($w('#nBody')) $w('#nBody').oninput = e => { n.body = e.target.value; touch(); };
     if ($w('#nShow')) $w('#nShow').onclick = () => { shown.add(n.id); drawNotes(); };
+    if ($w('.ntext')) $w('.ntext').onclick = () => notesCopy(n.body, n.secret, 'Text copied');
     w.querySelectorAll('.nline').forEach(r => r.onclick = () => notesCopy(lines[+r.dataset.l].trim(), n.secret, 'Line copied'));
   }
   w.render();

@@ -296,3 +296,8 @@ Total: roughly 40–45 hours.
   banner when browsing a snapshot. Tested with FILES_TEST_SNAPSHOTS fake snapshots: easy list hides unchanged
   versions, replace restore (old one in the Recycle Bin), compare + restore a deleted file, banner restore with
   the conflict dialog. Not tested here (no share snapshots, no admin): real H: snapshots and local restore points.
+- 2026-12-10: Feedback fixes. Notes: Lock now awaits save + lock and stays locked (no remembered auto-unlock
+  until you click Unlock); new note asks "Copy each line" or "One text" (per-note mode, switchable); notepad icon.
+  Previous versions: snapshot list asked from the item's own folder up to the share root (root may be unreadable
+  or a DFS link), 64 KB buffer and ERROR_MORE_DATA accepted, and a diagnostic note in the window. Tested notes in
+  the app (lock/reopen/unlock, both modes); versions note checked on \\localhost\C$ (loopback answers error 1).

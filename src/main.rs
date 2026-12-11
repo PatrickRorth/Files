@@ -54,6 +54,8 @@ struct Drive {
     free: u64,
     /// \\server\share for a mapped network drive.
     remote: String,
+    /// Hidden by Windows policy (Explorer's NoDrives), so Files doesn't list it either.
+    hidden: bool,
 }
 
 #[derive(Serialize)]
@@ -427,10 +429,33 @@ fn wide(s: &str) -> Vec<u16> {
     std::ffi::OsStr::new(s).encode_wide().chain(Some(0)).collect()
 }
 
+/// Drives Windows hides from File Explorer by policy ("NoDrives", bit 0 = A:), from HKCU and HKLM.
+/// FILES_TEST_NODRIVES (a number) replaces the registry, for tests.
+#[cfg(windows)]
+fn hidden_drive_mask() -> u32 {
+    if let Some(v) = std::env::var("FILES_TEST_NODRIVES").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
+        return v;
+    }
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD};
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer");
+    let name = wide("NoDrives");
+    let mut mask = 0u32;
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let mut v = [0u8; 8];
+        let mut len = v.len() as u32;
+        let ok = unsafe { RegGetValueW(root, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD | RRF_RT_REG_BINARY, std::ptr::null_mut(), v.as_mut_ptr().cast(), &mut len) } == 0;
+        if ok && len >= 4 {
+            mask |= u32::from_le_bytes([v[0], v[1], v[2], v[3]]);
+        }
+    }
+    mask
+}
+
 #[cfg(windows)]
 fn list_drives() -> Vec<Drive> {
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
     let mask = unsafe { GetLogicalDrives() };
+    let hide = hidden_drive_mask();
     let mut out = Vec::new();
     for i in 0..26u32 {
         if mask & (1 << i) == 0 {
@@ -477,7 +502,7 @@ fn list_drives() -> Vec<Drive> {
             (0, 0)
         };
         let remote = if kind == "network" { network::remote_of(&format!("{letter}:")).unwrap_or_default() } else { String::new() };
-        out.push(Drive { path: root, letter, label, kind: kind.into(), total, free, remote });
+        out.push(Drive { path: root, letter, label, kind: kind.into(), total, free, remote, hidden: hide & (1 << i) != 0 });
     }
     out
 }
@@ -492,6 +517,7 @@ fn list_drives() -> Vec<Drive> {
         total: fs2::total_space("/").unwrap_or(0),
         free: fs2::available_space("/").unwrap_or(0),
         remote: String::new(),
+        hidden: false,
     }]
 }
 
@@ -1214,6 +1240,20 @@ async fn tool_dupes_scan(
     r
 }
 
+/// Long path checker: paths over 260 characters (also in a destination) and names Windows tools trip over.
+#[tauri::command]
+async fn tool_longpaths(app: tauri::AppHandle, jobs: tauri::State<'_, tools::jobs::Jobs>, path: String, dest: String, job: u64) -> Res<tools::longpaths::Summary> {
+    let jobs = jobs.inner().clone();
+    let flag = jobs.start(job);
+    let r = blocking(move || {
+        let mut rep = tools::jobs::Reporter::new(Some(app), job);
+        tools::longpaths::scan(&path, &dest, &flag, &mut rep)
+    })
+    .await;
+    jobs.finish(job);
+    r
+}
+
 /// Tool 7: compares two folders.
 #[tauri::command]
 async fn tool_compare(
@@ -1789,10 +1829,10 @@ fn new_window() -> Res<()> {
 /* ---------- Copy queue ---------- */
 
 #[tauri::command]
-fn queue_add(app: tauri::AppHandle, q: tauri::State<'_, queue::Queue>, paths: Vec<String>, dest: String, copy: bool, kind: Option<String>) -> u64 {
+fn queue_add(app: tauri::AppHandle, q: tauri::State<'_, queue::Queue>, paths: Vec<String>, dest: String, copy: bool, kind: Option<String>, verify: Option<bool>) -> u64 {
     q.set_app(app);
     let kind = kind.unwrap_or_else(|| if copy { "copy" } else { "move" }.into());
-    q.add(paths, dest, &kind)
+    q.add_with(paths, dest, &kind, verify.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -2080,6 +2120,7 @@ fn main() {
             identity_save,
             identity_remove,
             tool_cancel,
+            tool_longpaths,
             tool_hash,
             tool_signature,
             tool_sizemap_scan,

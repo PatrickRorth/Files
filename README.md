@@ -58,6 +58,10 @@ Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the 
 it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
 their window.
 
+**Check copies** (Settings → Copy and move) reads each copied file back and compares it with the original. A
+file that doesn't match is removed and listed as an error, and a move keeps the original. It takes about twice
+as long. The read-back can come from Windows' cache, so it catches bad copies, not every disk fault.
+
 ## Git status
 
 In a folder that belongs to a Git repository, files show small badges: M changed, A added, U new, ! conflict.
@@ -106,18 +110,22 @@ Type `\\server` in the address bar to see its shares as folders; servers you've 
 Network. Right-click a share to map it as a drive letter (as you or as a saved identity, optionally reconnecting
 at sign-in); right-click a mapped drive to disconnect it.
 
+Drives show their letter first, like **(C:) Local Disk** and **(H:) Files (server)**. Drives that Windows hides
+from File Explorer by policy (the `NoDrives` setting, often set by Group Policy for network drives) stay hidden in
+Files too: not in the sidebar, This PC or Ctrl+K. Typing the path, like `H:\`, still opens one.
+
 ## Saved Robocopy jobs
 
 In the Robocopy window, give the copy a name and click Save as job. Tools → Robocopy jobs lists them: run one
 again, edit, duplicate or delete it, open its log, or schedule it daily, weekly or at sign-in. Scheduled jobs run
 through Windows Task Scheduler without a window, also when Files is closed.
 
-## ZIP files
+## ZIP, 7z and tar files
 
-A .zip opens like a folder: browse it, preview files with Space, and copy or drag files out to extract them.
-ZIPs open read-only. Right-click a ZIP for Extract here or Extract to “name\”, or any files for Compress to
-“name.zip”; these run in the copy queue. 7z, rar and tar archives extract through 7-Zip if it's installed,
-otherwise through Windows' own tar.
+A .zip, .7z, .tar, .tar.gz or .tgz opens like a folder: browse it, preview files with Space, and copy or drag
+files out to extract them. Archives open read-only. Right-click one for Extract here or Extract to “name\”, or
+any files for Compress to “name.zip”; these run in the copy queue. Whole 7z, rar and tar archives extract through
+7-Zip if it's installed, otherwise through Windows' own tar. Password-protected 7z files can't be browsed.
 
 ## Hidden files and sidebar tools
 
@@ -167,7 +175,7 @@ Nothing readable is written to the PC.
 
 ## Tools
 
-The wrench button in the toolbar, the command palette (Ctrl+K) and right-click → Tools open these:
+The wrench button in the toolbar, the command palette (Ctrl+K or Ctrl+Shift+P) and right-click → Tools open these:
 
 - **Check hash** — SHA-256, SHA-1, MD5 and SHA-512 of a file, match against a pasted hash, compare two files,
   and see who signed an .exe or .msi
@@ -176,6 +184,9 @@ The wrench button in the toolbar, the command palette (Ctrl+K) and right-click �
 - **Who is using this file?** — the programs that keep a file open, and a safe way to end them
 - **Rename many** — find/replace, numbering, dates and case for many items at once, with a preview
 - **Find duplicates** — identical files under a folder, and remove the extra copies to the Recycle Bin
+- **Long path checker** — paths over 260 characters, names ending in a space or dot, reserved names (CON, NUL,
+  COM1…) and characters Windows doesn't allow. Give a "Copy to" folder to see which paths get too long there,
+  before a copy or Robocopy job fails on them
 - **Compare folders** — what differs between two folders (or the two split-view panes) and copy the differences
 - **Permissions** — owner and access rules of a file or folder in plain words
 - **Copy with Robocopy** — copy or move with Windows' Robocopy: mirror, skip newer files, retries, threads,
@@ -196,6 +207,8 @@ How they are built, and the progress log, is in [docs/TOOLS-PLAN.md](docs/TOOLS-
 | Ctrl+, | Settings |
 | Ctrl+L | Type a path |
 | Ctrl+K | Go to anything |
+| Ctrl+Shift+P | All commands, tools and settings (or type `>` in Ctrl+K) |
+| Ctrl+Shift+H | Undo history: the last 50 changes; undo down to any of them |
 | Ctrl+F | Search this folder and its subfolders |
 | Ctrl+Shift+F | Search inside files |
 | Ctrl+T / Ctrl+W / Ctrl+Tab | New tab / close tab / next tab |

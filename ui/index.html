@@ -249,6 +249,21 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .qbar.ind i{width:35% !important;position:absolute;animation:qind 1.2s ease-in-out infinite}
 @keyframes qind{from{left:-35%}to{left:100%}}
 .qsub{color:var(--fg3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qbad{color:var(--danger);font-weight:600}
+.lplist{display:flex;flex-direction:column;max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.uhlist{display:flex;flex-direction:column;max-height:56vh;overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:10px}
+.uhrow{display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid var(--line)}
+.uhrow:last-child{border-bottom:0}
+.uhrow.redo .uht,.uhrow.never .uht{color:var(--fg3)}
+.uhrow.redo .uht{text-decoration:line-through}
+.uht{flex:1;min-width:0;font-size:13px}
+.uht small{display:block;color:var(--fg3);font-size:11.5px}
+.lprow{display:flex;align-items:center;gap:10px;padding:6px 10px;border-bottom:1px solid var(--line)}
+.lprow:last-child{border-bottom:0}
+.lplen{font-variant-numeric:tabular-nums;color:var(--fg2);min-width:74px;font-size:12px}
+.lplen.bad{color:var(--danger);font-weight:600}
+.lpp{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px}
+.lpp small{display:block;color:var(--fg3);font-size:11.5px}
 .qerr summary{cursor:pointer;color:var(--fg2)}
 .qerr div{color:var(--fg3);font-size:12px;overflow-wrap:anywhere;padding:2px 0}
 #qconf{z-index:95}
@@ -959,7 +974,7 @@ function normalizeTyped(v){
 
 /* ---------- State ---------- */
 const S = {view:'grid', sort:{k:'name', d:1}, preview:innerWidth > 1080, hidden:false, tabs:[], tab:0, workspaces:[], wsName:"",
-  sel:new Set(), anchor:null, focus:null, renaming:null, clip:null, places:[], drives:[], pins:[], stars:{}, tags:{}, recent:[],
+  sel:new Set(), anchor:null, focus:null, renaming:null, clip:null, places:[], drives:[], allDrives:[], pins:[], stars:{}, tags:{}, recent:[],
   raw:[], loading:false, error:null, limit:1500, cache:new Map(), sizes:new Map(), busy:null, typeBuf:'', typeT:0,
   servers:[], grepOn:false, expanded:new Set(), tree:new Map(), treeLoading:new Set(), watching:undefined, ids:[], me:''};
 // Each pane keeps its own view (icons, details, columns); new panes start with the one chosen last.
@@ -970,15 +985,18 @@ const mkTab = (loc = PC, id = '') => ({panes:[newTab(loc, id)], active:0, split:
 const T = () => { const t = S.tabs[S.tab]; return t.panes[t.active] || t.panes[0]; };
 const allPanes = () => S.tabs.flatMap(t => t.panes);
 const VIEW = () => (S.tabs[S.tab] && T().view) || S.view;
-/* ZIP files open like folders (read-only). inZip: an item inside a ZIP; zipLoc: a location that is a ZIP or inside one. */
+/* ZIP, 7z and tar files open like folders (read-only). inZip: an item inside a ZIP; zipLoc: a location that is a ZIP or inside one. */
 const ARCH_RE = /\.(zip|7z|rar|tar|gz|tgz|bz2|tbz2|xz|txz|cab|iso|zst)$/i;
-const inZip = p => /\.zip\\/i.test(p || '');
-const zipLoc = p => /\.zip(\\|$)/i.test(p || '');
-const zipFileOf = p => ((p || '').match(/^(.*?\.zip)(\\|$)/i) || [])[1] || '';
+// The same goes for 7z, tar and tar.gz.
+const ARC = '\\.(?:zip|7z|tar|tgz|tar\\.gz)';
+const isArcName = n => new RegExp(ARC + '$', 'i').test(n || '');
+const inZip = p => new RegExp(ARC + '\\\\', 'i').test(p || '');
+const zipLoc = p => new RegExp(ARC + '(\\\\|$)', 'i').test(p || '');
+const zipFileOf = p => ((p || '').match(new RegExp('^(.*?' + ARC + ')(\\\\|$)', 'i')) || [])[1] || '';
 const archStem = n => n.replace(/\.(tar\.(gz|bz2|xz|zst)|tgz|tbz2|txz|zip|7z|rar|tar|gz|bz2|xz|cab|iso|zst)$/i, '') || n;
 function zipBlock(p){
   if (!zipLoc(p)) return false;
-  toast('ZIP files open read-only. To change what’s inside, extract it first (right-click the ZIP → Extract).', true);
+  toast('Archives (ZIP, 7z, tar) open read-only. To change what’s inside, extract it first (right-click it → Extract).', true);
   return true;
 }
 
@@ -1054,7 +1072,7 @@ function removeIdentity(x){
     }});
 }
 let ITEMS = [], BY = new Map();
-const SET_DEFAULT = {theme:'system', density:'comfortable', singleClick:false, start:'last', showExt:true, thumbs:true, foldersFirst:true, confirmTrash:false, newTab:'current', trustCloud:true, showLibrary:true, showTags:true, copyMethod:'ask', collapsed:[], sideTools:['versions', 'notes', 'compare']};
+const SET_DEFAULT = {theme:'system', density:'comfortable', singleClick:false, start:'last', showExt:true, thumbs:true, foldersFirst:true, confirmTrash:false, newTab:'current', trustCloud:true, showLibrary:true, showTags:true, copyMethod:'ask', verifyCopies:false, collapsed:[], sideTools:['versions', 'notes', 'compare']};
 let SET = {...SET_DEFAULT};
 function applySettings(){
   if (SET.theme === 'system') document.documentElement.removeAttribute('data-theme');
@@ -1140,13 +1158,14 @@ function hl(name, q){
   for (let i = 0; i < name.length; i++){ if (marks[i] && !open){ out += '<mark>'; open = true; } if (!marks[i] && open){ out += '</mark>'; open = false; } out += esc(name[i]); }
   return out + (open ? '</mark>' : '');
 }
-const driveName = d => !WIN ? d.label : d.remote ? `${baseName(d.remote)} (${serverOf(d.remote)}) (${d.letter}:)` : `${d.label} (${d.letter}:)`;
+// The letter first, like “(C:) Local Disk” and “(H:) Files (server)”.
+const driveName = d => !WIN ? d.label : d.remote ? `(${d.letter}:) ${baseName(d.remote)} (${serverOf(d.remote)})` : `(${d.letter}:) ${d.label}`;
 function displayName(p){
   if (!isPath(p)) return locName(p);
   // A snapshot root (H:\@GMT-2026.12.05-08.00.00) shows as its date.
   const gm = /(?:^|\\)@GMT-(\d{4})\.(\d\d)\.(\d\d)-(\d\d)\.(\d\d)\.(\d\d)\\?$/.exec(p);
   if (gm) return 'Version from ' + ffmt.format(new Date(Date.UTC(+gm[1], gm[2] - 1, +gm[3], +gm[4], +gm[5], +gm[6])));
-  if (isRoot(p) && !isShare(p)){ const d = S.drives.find(x => samePath(x.path, p)); return d ? driveName(d) : p; }
+  if (isRoot(p) && !isShare(p)){ const d = S.allDrives.find(x => samePath(x.path, p)); return d ? driveName(d) : p; }
   return baseName(p);
 }
 function locName(loc){
@@ -1202,7 +1221,8 @@ function pageGlyph(e, k){
 
 /* ---------- Loading ---------- */
 async function loadPlaces(){ try { S.places = await invoke('places'); } catch { S.places = []; } }
-async function loadDrives(){ try { S.drives = await invoke('drives'); } catch { S.drives = []; } }
+// Drives Windows hides by policy (NoDrives) stay out of every list, like in File Explorer; a typed path still opens.
+async function loadDrives(){ try { S.allDrives = await invoke('drives'); } catch { S.allDrives = []; } S.drives = S.allDrives.filter(d => !d.hidden); }
 // What a location contains. `ident` overrides the active pane's identity (used for the other pane).
 async function listLoc(loc, q, ident){
   const A = a => ident === undefined ? a : {...a, identity:ident};
@@ -1721,7 +1741,7 @@ function renderPreview(){
   const sel = [...S.sel].map(k => BY.get(k)).filter(Boolean);
   if (!sel.length){
     const t = T();
-    if (isPath(t.loc) && !t.q && !S.error){ pv.innerHTML = head + `<div class="pv-body">${folderInfo({name:displayName(t.loc), path:t.loc, dir:true, drive:isRoot(t.loc) ? S.drives.find(d => samePath(d.path, t.loc)) : null}, true)}</div>`; return; }
+    if (isPath(t.loc) && !t.q && !S.error){ pv.innerHTML = head + `<div class="pv-body">${folderInfo({name:displayName(t.loc), path:t.loc, dir:true, drive:isRoot(t.loc) ? S.allDrives.find(d => samePath(d.path, t.loc)) : null}, true)}</div>`; return; }
     pv.innerHTML = head + `<div class="pv-body"><div class="pv-empty">${ic('panel')}<div>Select an item to see its details.</div>
       <div class="kbdlist"><kbd>Ctrl+K</kbd><span>Go to anything</span><kbd>Ctrl+L</kbd><span>Type a path</span><kbd>F2</kbd><span>Rename</span><kbd>S</kbd><span>Star</span><kbd>1</kbd><span>to <kbd>6</kbd> Toggle a tag</span><kbd>Del</kbd><span>Move to Recycle Bin</span></div></div></div>`;
     return;
@@ -1881,7 +1901,7 @@ function openEntry(e){
   if (!e) return;
   if (e.trashId) return;
   if (e.dir) return go(e.path);
-  if (/\.zip$/i.test(e.name) && !inZip(e.path)) return go(e.path);
+  if (isArcName(e.name) && !inZip(e.path)) return go(e.path);
   if (inZip(e.path)) return invoke('zip_temp', {path:e.path}).then(p => invoke('open_path', {path:p, trustCloud:SET.trustCloud})).catch(err);
   if (curId()) return invoke('open_copy', {path:e.path}).then(() => toast('Opened a read-only copy. To change the file, save it somewhere else and copy it back.')).catch(err);
   // A shortcut to a folder opens the folder here, like Explorer does.
@@ -2068,7 +2088,7 @@ async function transfer(paths, dest, copy, toId){
     if (how === 'robocopy'){ openRobocopy({sources:paths, dest, mov:!copy}); return true; }
     // The normal way runs in the copy queue: progress, pause, stop and name conflicts show in the panel.
     try {
-      const t = Date.now(), id = await invoke('queue_add', {paths, dest, copy});
+      const t = Date.now(), id = await invoke('queue_add', {paths, dest, copy, verify:!!SET.verifyCopies});
       QMINE.set(id, {copy, dest, paths, t});
       qUpdate();
       return true;
@@ -2330,7 +2350,7 @@ function tidy(items){
 
 // Archive items: extract them, or compress the selection into a ZIP.
 function queueJob(paths, dest, kind){
-  return invoke('queue_add', {paths, dest, copy:kind !== 'move', kind}).then(id => { QMINE.set(id, {copy:kind !== 'move', dest, paths, t:Date.now()}); qUpdate(); return true; }).catch(e => { err(e); return false; });
+  return invoke('queue_add', {paths, dest, copy:kind !== 'move', kind, verify:!!SET.verifyCopies && (kind === 'copy' || kind === 'move')}).then(id => { QMINE.set(id, {copy:kind !== 'move', dest, paths, t:Date.now()}); qUpdate(); return true; }).catch(e => { err(e); return false; });
 }
 function extractHere(es){ const d = curFolder(); if (d) queueJob(es.map(e => e.path), d, 'extract'); }
 function extractEach(es){ const d = curFolder(); if (d) es.forEach(e => queueJob([e.path], join(d, archStem(e.name)), 'extract')); }
@@ -2561,6 +2581,7 @@ function settingsSections(){
     ]},
     {id:'copying', label:'Copy and move', icon:'copy', desc:'How Files copies and moves files and folders.', rows:[
       r('Copy and move with', 'Ask each time, or always use the same way. Robocopy first opens a window with options.', seg('copyMethod', [['ask','Ask each time'],['normal','Normal'],['robocopy','Robocopy']]), 'robocopy copy move paste drag drop'),
+      r('Check copies', 'After the normal way copies a file, read the copy back and compare it with the original. A move removes the original only if they match. Takes about twice as long.', sw(SET.verifyCopies, 'data-toggle="verifyCopies"'), 'verify hash checksum compare integrity'),
     ]},
     {id:'identities', label:'Identities', icon:'share', desc:'Other Windows or domain accounts for network folders. Pick one per tab with the account button.', count:S.ids.length, rows:[
       ...S.ids.map(x => r(dotHtml(x.color) + esc(x.name), esc(qual(x)), `<div class="idrow-btns"><button class="btn sm" data-idedit="${esc(x.id)}">Edit</button><button class="btn sm" data-iddel="${esc(x.id)}">Remove</button></div>`, 'identity account user network share')),
@@ -2676,6 +2697,7 @@ const TOOLS = [
   {id:'git', label:'Git', icon:'branch', open:ctx => openGit(ctx)},
   {id:'attrs', label:'Attributes and dates', icon:'clock', open:ctx => openAttrs(ctx)},
   {id:'dupes', label:'Find duplicates', icon:'copy', open:ctx => openDupes(ctx)},
+  {id:'longpaths', label:'Long path checker', icon:'size', open:ctx => openLongPaths(ctx)},
   {id:'compare', label:'Compare folders', icon:'columns', open:ctx => openCompare(ctx)},
   {id:'acl', label:'Permissions', icon:'shield', open:ctx => openAcl(ctx)},
   {id:'robocopy', label:'Copy with Robocopy', icon:'terminal', open:ctx => openRobocopy(ctx)},
@@ -2691,12 +2713,12 @@ function openTool(id, ctx = {}){
 }
 function toolsMenu(){
   const r = $('#bTools').getBoundingClientRect();
-  showMenu(r.right - 240, r.bottom + 4, [{label:'Tools', header:true}, ...TOOLS.map(t => ({label:t.label, icon:t.icon, run:() => openTool(t.id)}))]);
+  showMenu(r.right - 240, r.bottom + 4, [{label:'Tools', header:true}, ...TOOLS.map(t => ({label:t.label, icon:t.icon, run:() => openTool(t.id)})), '-', {label:'Undo history', icon:'restore', kbd:'Ctrl+Shift+H', run:openUndoHistory}, {label:'All commands', icon:'cmd', kbd:'Ctrl+Shift+P', run:() => openPalette('>')}]);
 }
 // Tools offered when right-clicking `es`.
 function toolItemsFor(es){
   const out = [];
-  if (es.length === 1 && es[0].dir && !es[0].trashId && isPath(es[0].path)) out.push({label:'Folder size map', icon:'size', run:() => openTool('sizemap', {path:es[0].path})}, {label:'Find duplicates', icon:'copy', run:() => openTool('dupes', {path:es[0].path})}, {label:'Compare with…', icon:'columns', run:() => openTool('compare', {left:es[0].path})});
+  if (es.length === 1 && es[0].dir && !es[0].trashId && isPath(es[0].path)) out.push({label:'Folder size map', icon:'size', run:() => openTool('sizemap', {path:es[0].path})}, {label:'Find duplicates', icon:'copy', run:() => openTool('dupes', {path:es[0].path})}, {label:'Check long paths', icon:'size', run:() => openTool('longpaths', {path:es[0].path})}, {label:'Compare with…', icon:'columns', run:() => openTool('compare', {left:es[0].path})});
   es = es.filter(e => !e.trashId && !e.drive && !e.place);
   const files = es.filter(e => !e.dir);
   if (files.length === 1 && es.length === 1) out.push({label:'Check hash', icon:'shield', run:() => openTool('hash', {path:files[0].path})});
@@ -3813,6 +3835,50 @@ function openDupes(ctx = {}){
   if (ctx.path) $w('#dGo').click(); else $w('#dPath').focus();
 }
 
+/* Long path checker */
+const LP_WHY = {long:'Over 260 characters', dest:'Too long in the destination', name:'A name over 255 characters', trailing:'Ends with a space or dot', reserved:'Reserved name (CON, NUL, COM1…)', chars:'Characters Windows doesn’t allow'};
+function openLongPaths(ctx = {}){
+  let res = null, only = '';
+  const w = toolWindow('Long path checker', 'size', `
+    <div class="igrid"><label class="tfield"><span>Check folder</span><input id="lpPath" spellcheck="false" autocomplete="off"></label>
+      <label class="tfield"><span>Copy to <span class="thint">· optional, checks how long the paths get there</span></span><input id="lpDest" spellcheck="false" autocomplete="off" placeholder="For example \\\\server\\share\\Backup"></label></div>
+    <div class="trow"><button class="btn primary" id="lpGo">Check</button><button class="btn" id="lpStop" hidden>Stop</button><span class="tprog" id="lpProg" hidden><i></i></span><span class="thint" id="lpState"></span></div>
+    <div id="lpRes" class="zres" hidden><div class="trow" id="lpSum"></div><div class="trow" id="lpFilter"></div><div class="lplist" id="lpList"></div></div>`, cancelJob);
+  w.classList.add('wide');
+  const $w = q => w.querySelector(q);
+  $w('#lpPath').value = ctx.path || curFolder() || '';
+  toolDrop = paths => { if (paths[0]){ $w('#lpPath').value = paths[0]; $w('#lpGo').click(); } };
+  function draw(){
+    const f = res.findings, counts = {};
+    f.forEach(x => x.problems.forEach(p => counts[p] = (counts[p] || 0) + 1));
+    $w('#lpSum').innerHTML = f.length ? `<span class="badge na">${plural(f.length, 'problem')}${res.more ? '+' : ''}</span><span class="thint">in ${plural(res.scanned, 'item')} · longest path ${res.longest} characters${res.partial ? ' · stopped early' : ''}</span>`
+      : `<span class="badge ok">${ic('check')}No problems</span><span class="thint">in ${plural(res.scanned, 'item')} · longest path ${res.longest} characters${res.partial ? ' · stopped early' : ''}</span>`;
+    $w('#lpFilter').innerHTML = Object.keys(counts).length > 1 ? `<div class="seg" role="group"><button class="${only ? '' : 'on'}" data-lpf="">All</button>${Object.keys(LP_WHY).filter(k => counts[k]).map(k => `<button class="${only === k ? 'on' : ''}" data-lpf="${k}">${esc(LP_WHY[k])} (${counts[k]})</button>`).join('')}</div>` : '';
+    const rows = f.filter(x => !only || x.problems.includes(only));
+    $w('#lpList').innerHTML = rows.slice(0, 1000).map(x => `<div class="lprow"><span class="lplen${x.len > 259 || x.destLen > 259 ? ' bad' : ''}" title="Characters now${x.destLen ? ' / in the destination' : ''}">${x.len}${x.destLen ? ` → ${x.destLen}` : ''}</span><span class="lpp" title="${esc(x.path)}">${esc(x.path)}<small>${x.problems.map(p => esc(LP_WHY[p] || p)).join(' · ')}</small></span><button class="btn sm" data-lpshow="${esc(x.path)}" title="Show in Files">${ic('open')}</button></div>`).join('')
+      + (rows.length > 1000 ? `<div class="zmore">…and ${plural(rows.length - 1000, 'more')}</div>` : '');
+  }
+  w.addEventListener('click', ev => {
+    const sh = ev.target.closest('[data-lpshow]');
+    if (sh){ const p = sh.dataset.lpshow; closeModal(); return go(parentOf(p), {select:p}); }
+    const fb = ev.target.closest('[data-lpf]');
+    if (fb){ only = fb.dataset.lpf; draw(); }
+  });
+  $w('#lpStop').onclick = cancelJob;
+  w.querySelectorAll('input').forEach(i => i.addEventListener('keydown', ev => { if (ev.key === 'Enter') $w('#lpGo').click(); }));
+  $w('#lpGo').onclick = async () => {
+    const p = normalizeTyped($w('#lpPath').value), d = $w('#lpDest').value.trim() ? normalizeTyped($w('#lpDest').value) : '';
+    if (!p) return toast('Type the folder to check.', true);
+    $w('#lpGo').disabled = true; $w('#lpStop').hidden = false; $w('#lpRes').hidden = true; only = '';
+    try {
+      res = await runJob('tool_longpaths', {path:p, dest:d}, $w('#lpProg'), $w('#lpState'), pr => `Checked ${pr.done.toLocaleString()} items…`);
+      $w('#lpState').textContent = ''; $w('#lpRes').hidden = false; draw();
+    } catch (e){ $w('#lpState').textContent = ''; err(e); }
+    finally { $w('#lpGo').disabled = false; $w('#lpStop').hidden = true; }
+  };
+  if (ctx.path) $w('#lpGo').click(); else $w('#lpPath').focus();
+}
+
 /* Tool 7: Compare folders */
 const CMP_LABEL = {left:'Only in left', right:'Only in right', changed:'Different', same:'Same'};
 function openCompare(ctx = {}){
@@ -4447,6 +4513,7 @@ async function stillSame(expect){
 async function record(e){
   if (!e.local && !canRecord()) return;
   e.expect = await snap(e.undoCheck());
+  e.t = Date.now();
   UNDO.push(e); if (UNDO.length > 50) UNDO.shift();
   REDO.length = 0;
 }
@@ -4461,7 +4528,7 @@ async function undoRedo(redo){
     await stillSame(e.expect);
     await (redo ? e.redo() : e.undo());
     e.expect = await snap(redo ? e.undoCheck() : e.redoCheck());
-    to.push(e);
+    to.push(e); e.t = Date.now();
     toast(`${redo ? 'Redone' : 'Undone'}: ${e.label}${!redo && e.note ? `. ${e.note}` : ''}`);
   } catch (x){ err(x); }
   undoBusy = false;
@@ -4523,8 +4590,38 @@ function recordTransfer({copy, dest, results, from = [], merged = [], replaced =
 }
 function recordPermanent(paths){
   if (!canRecord()) return;
-  UNDO.push({never:true, label:`Deleting ${uWhat(paths)}`}); if (UNDO.length > 50) UNDO.shift();
+  UNDO.push({never:true, t:Date.now(), label:`Deleting ${uWhat(paths)}`}); if (UNDO.length > 50) UNDO.shift();
   REDO.length = 0;
+}
+
+// Undo history: the last 50 changes, newest first. It is a stack, so clicking one undoes everything down to it,
+// step by step with the same checks as Ctrl+Z (it stops at the first step that can't be undone).
+const ago = t => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : new Date(t).toLocaleTimeString(undefined, {hour:'2-digit', minute:'2-digit'}); };
+function openUndoHistory(){
+  const w = toolWindow('Undo history', 'restore', `<div class="thint">Changes made in this window (up to 50), newest first. Click one to undo it and everything after it.</div><div class="uhlist" id="uhList"></div>`);
+  const $w = q => w.querySelector(q);
+  function draw(){
+    const redo = REDO.map((e, i) => ({e, kind:'redo', i})), undo = UNDO.map((e, i) => ({e, kind:'undo', i})).reverse();
+    const all = [...redo, ...undo];
+    $w('#uhList').innerHTML = all.length ? all.map(({e, kind, i}) => `<div class="uhrow ${kind}${e.never ? ' never' : ''}"><span class="uht">${esc(e.label.charAt(0).toUpperCase() + e.label.slice(1))}<small>${e.t ? ago(e.t) : ''}${kind === 'redo' ? ' · undone' : e.never ? ' · can’t be undone' : ''}</small></span>${
+      kind === 'redo' ? (i === REDO.length - 1 ? `<button class="btn sm" data-uh="redo">Redo</button>` : '') : e.never ? '' : `<button class="btn sm" data-uh="${i}">${i === UNDO.length - 1 ? 'Undo' : 'Undo to here'}</button>`}</div>`).join('')
+      : `<div class="col-empty" style="padding:18px">Nothing yet. Copies, moves, renames, new items and deletes show up here.</div>`;
+  }
+  w.addEventListener('click', async ev => {
+    const b = ev.target.closest('[data-uh]'); if (!b || undoBusy) return;
+    w.querySelectorAll('[data-uh]').forEach(x => x.disabled = true);
+    if (b.dataset.uh === 'redo') await undoRedo(true);
+    else {
+      const target = +b.dataset.uh;
+      while (UNDO.length > target){
+        const n = UNDO.length; if (UNDO[n - 1].never) break;
+        await undoRedo(false);
+        if (UNDO.length === n) break; // that step failed (the error was shown)
+      }
+    }
+    draw();
+  });
+  draw();
 }
 
 /* ---------- Copy queue: the panel, conflicts, and what happens when a job ends ---------- */
@@ -4548,6 +4645,8 @@ function qLine(j){
   if (j.status === 'done' || j.status === 'stopped'){
     const bits = [`${plural(j.doneFiles - j.skipped, 'file')} · ${fmtSize(j.doneBytes)}`];
     if (j.skipped) bits.push(`${j.skipped} skipped`);
+    if (j.verify && j.verified) bits.push(`${plural(j.verified, 'copy', 'copies')} checked`);
+    if (j.mismatched) bits.push(`<b class="qbad">${plural(j.mismatched, 'copy', 'copies')} didn’t match</b>`);
     return bits.join(' · ');
   }
   const bits = j.totalBytes ? [`${fmtSize(j.doneBytes)} of ${fmtSize(j.totalBytes)}`] : [];
@@ -4640,6 +4739,7 @@ function commands(){
     ...TOOLS.map(t => ({label:t.label, icon:t.icon, run:() => openTool(t.id)})),
     {label:UNDO.length ? `Undo: ${UNDO[UNDO.length - 1].label}` : 'Undo', icon:'restore', kbd:'Ctrl+Z', run:() => undoRedo(false), ok:UNDO.length > 0},
     {label:REDO.length ? `Redo: ${REDO[REDO.length - 1].label}` : 'Redo', icon:'restore', kbd:'Ctrl+Y', run:() => undoRedo(true), ok:REDO.length > 0},
+    {label:'Undo history', icon:'clock', kbd:'Ctrl+Shift+H', run:openUndoHistory},
     {label:'Quick look', icon:'search', kbd:'Space', run:quickLook, ok:selected().length > 0},
     {label:'New folder', icon:'folderplus', kbd:'Ctrl+Shift+N', run:newFolder, ok:!!dest},
     {label:'New text document', icon:'fileplus', run:newFile, ok:!!dest},
@@ -4664,23 +4764,71 @@ function commands(){
     {label:'Empty Recycle Bin', icon:'trash', run:emptyTrash}
   ].filter(c => c.ok !== false);
 }
+// Everything for Ctrl+Shift+P: the commands above, plus sorting, split view, the sidebar tools and every setting.
+function allCommands(){
+  const out = commands().map(c => ({...c, group:'Commands'}));
+  const sortBy = [['name', 'Name'], ['modified', 'Date modified'], ['size', 'Size'], ['kind', 'Type']];
+  sortBy.forEach(([k, l]) => out.push({group:'Commands', label:`Sort by ${l.toLowerCase()}`, icon:'sort', run:() => act('sort', k)}));
+  if (T().loc !== NOTES_LOC) out.push({group:'Commands', label:'Split view: side by side', icon:'columns', run:() => splitPane('v')}, {group:'Commands', label:'Split view: top and bottom', icon:'list', run:() => splitPane('h')});
+  out.push({group:'Commands', label:'Refresh', icon:'refresh', kbd:'F5', run:() => act('refresh')}, {group:'Commands', label:'Type a path', icon:'open', kbd:'Ctrl+L', run:editPath},
+    {group:'Commands', label:'Search inside files', icon:'doc', kbd:'Ctrl+Shift+F', run:() => grepToggle(true)});
+  const strip = h => String(h).replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').trim();
+  for (const sec of settingsSections()){
+    if (sec.id === 'keys') continue;
+    out.push({group:'Settings', label:`Settings: ${sec.label}`, icon:sec.icon, run:() => openSettings(sec.id), find:sec.desc.toLowerCase()});
+    for (const r of sec.rows || []){
+      const title = strip(r.title);
+      const tg = /data-toggle="(\w+)"/.exec(r.ctl);
+      if (tg){
+        const k = tg[1], on = k === 'hidden' ? S.hidden : !!SET[k];
+        out.push({group:'Settings', label:`${title}: turn ${on ? 'off' : 'on'}`, icon:sec.icon, find:r.find, run:() => {
+          if (k === 'hidden'){ S.hidden = !S.hidden; S.tree.clear(); } else SET[k] = !SET[k];
+          persist(); applySettings(); render(); toast(`${title}: ${on ? 'off' : 'on'}`);
+        }});
+      }
+      const st = /data-sidetool="(\w+)"/.exec(r.ctl);
+      if (st){
+        const id = st[1], on = (SET.sideTools || []).includes(id);
+        out.push({group:'Settings', label:`${on ? 'Remove' : 'Add'} ${title} ${on ? 'from' : 'to'} the sidebar`, icon:'panel', find:r.find, run:() => {
+          SET.sideTools = on ? SET.sideTools.filter(x => x !== id) : [...(SET.sideTools || []), id]; persist(); render();
+        }});
+      }
+      for (const m of r.ctl.matchAll(/data-set="(\w+)" data-val="([^"]*)">([^<]*)</g)){
+        const [, k, v, l] = m; let val = v; if (v === 'true' || v === 'false') val = v === 'true';
+        if (SET[k] === val) continue;
+        out.push({group:'Settings', label:`${title}: ${l}`, icon:sec.icon, find:r.find, run:() => { SET[k] = val; persist(); applySettings(); render(); toast(`${title}: ${l}`); }});
+      }
+      if (!tg && !st && !/data-set=/.test(r.ctl)) out.push({group:'Settings', label:`${sec.label}: ${title}`, icon:sec.icon, find:r.find, run:() => openSettings(sec.id)});
+    }
+  }
+  const seen = new Set();
+  return out.filter(c => { const k = c.label.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
 function fuzzy(str, q){
   const s = str.toLowerCase();
   if (s.startsWith(q)) return 4; if (s.split(/[\s\-_.\\]/).some(w => w.startsWith(q))) return 3; if (s.includes(q)) return 2;
   let i = 0; for (const ch of s){ if (ch === q[i]) i++; if (i === q.length) return 1; } return 0;
 }
-function openPalette(){
+// Ctrl+K: go to anything. Ctrl+Shift+P (or typing “>” first): every command, tool and setting.
+function openPalette(prefill = ''){
   hideMenu(); pal.hidden = false;
   pal.innerHTML = `<div class="palette" role="dialog" aria-label="Go to anything"><div class="pal-in">${ic('search')}<input id="palIn" placeholder="Folder, file in this folder, command, or a path like C:\\Users" autocomplete="off" spellcheck="false" aria-label="Go to"></div><div class="pal-list" id="palList"></div><div class="pal-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> Move</span><span><kbd>Enter</kbd> Open</span><span><kbd>Esc</kbd> Close</span></div></div>`;
-  palSel = 0; renderPalette();
-  const i = $('#palIn'); i.focus(); i.addEventListener('input', () => { palSel = 0; renderPalette(); });
+  palSel = 0;
+  const i = $('#palIn'); i.value = prefill; i.focus(); renderPalette(); i.addEventListener('input', () => { palSel = 0; renderPalette(); });
   pal.onclick = e => { if (e.target === pal) closePalette(); };
 }
 function closePalette(){ pal.hidden = true; main.focus({preventScroll:true}); }
 function renderPalette(){
-  const raw = $('#palIn') ? $('#palIn').value.trim() : '';
+  const typed = $('#palIn') ? $('#palIn').value.trim() : '';
+  const cmdMode = typed.startsWith('>'), raw = cmdMode ? typed.slice(1).trim() : typed;
   const q = raw.toLowerCase();
   const rows = [];
+  const pi = $('#palIn'); if (pi) pi.placeholder = cmdMode ? 'Command, tool or setting' : 'Folder, file in this folder, command, or a path like C:\\Users';
+  if (cmdMode){
+    allCommands().map(c => ({...c, s:q ? Math.max(fuzzy(c.label, q), c.find && c.find.includes(q) ? 1 : 0) : 1})).filter(c => c.s).sort((a, b) => b.s - a.s)
+      .forEach(c => rows.push({group:c.group || 'Commands', label:c.label, icon:c.icon, kbd:c.kbd, run:c.run}));
+    return drawPalette(rows, raw, q);
+  }
   if (/^[A-Za-z]:|^\\\\|^\//.test(raw)) rows.push({group:'Path', label:`Go to ${normalizeTyped(raw)}`, icon:'open', run:() => goTyped(raw)});
   const places = [...S.places.map(p => ({label:p.name, path:p.path, icon:PLACE_ICON[p.id] || 'folder'})), ...S.drives.map(d => ({label:driveName(d), path:d.path, icon:'drive'})),
     ...S.pins.map(p => ({label:baseName(p), path:p, icon:'folder'})), ...S.recent.map(p => ({label:baseName(p) || p, path:p, icon:'clock'}))];
@@ -4694,6 +4842,9 @@ function renderPalette(){
     .forEach(({e}) => rows.push({group:'In this location', label:e.name, sub:parentOf(e.path) || '', glyph:glyph(e), run:() => { selectKeys([e.key]); if (e.dir) go(e.path); }}));
   commands().map(c => ({...c, s:q ? fuzzy(c.label, q) : 1})).filter(c => c.s).sort((a, b) => b.s - a.s).slice(0, q ? 5 : 8)
     .forEach(c => rows.push({group:'Commands', label:c.label, icon:c.icon, kbd:c.kbd, run:c.run}));
+  drawPalette(rows, raw, q);
+}
+function drawPalette(rows, raw, q){
   palRows = rows;
   if (palSel >= rows.length) palSel = Math.max(0, rows.length - 1);
   let html = '', g = '';
@@ -4701,7 +4852,7 @@ function renderPalette(){
     if (r.group !== g){ g = r.group; html += `<div class="mlabel">${esc(g)}</div>`; }
     html += `<button class="pi${i === palSel ? ' hl' : ''}" data-pi="${i}"><span class="sg">${r.glyph || ic(r.icon)}</span><span class="t">${q ? hl(r.label, q) : esc(r.label)}</span>${r.sub ? `<span class="p">${esc(r.sub)}</span>` : ''}${r.kbd ? `<kbd>${r.kbd}</kbd>` : ''}</button>`;
   });
-  if (!rows.length) html = `<div class="col-empty" style="padding:18px">Nothing matches “${esc(raw)}”. Type a full path like C:\\Users to jump there.</div>`;
+  if (!rows.length) html = `<div class="col-empty" style="padding:18px">Nothing matches “${esc(raw)}”.${$('#palIn').value.trim().startsWith('>') ? '' : ' Type a full path like C:\\Users to jump there.'}</div>`;
   const list = $('#palList'); list.innerHTML = html;
   list.querySelectorAll('[data-pi]').forEach(b => b.onclick = () => runPal(+b.dataset.pi));
   const h = list.querySelector('.hl'); if (h) h.scrollIntoView({block:'nearest'});
@@ -4712,7 +4863,7 @@ async function goTyped(v){
   try {
     const [st] = await invoke('stat_many', {paths:[p]});
     if (!st) return toast(`Files can’t find “${p}”. Check the spelling and try again.`, true);
-    if (st.dir || (/\.zip$/i.test(st.path) && !inZip(st.path))) go(st.path); else { go(parentOf(st.path), {select:st.path}); }
+    if (st.dir || (isArcName(st.path) && !inZip(st.path))) go(st.path); else { go(parentOf(st.path), {select:st.path}); }
   } catch (e){ err(e); }
 }
 
@@ -4842,7 +4993,7 @@ $('#side').addEventListener('contextmenu', e => {
     ...(S.ids.length ? [{label:'Open as', icon:'lock', children:S.ids.map(x => ({label:x.name, icon:'lock', run:() => openAsIdentity(loc, x.id)}))}] : []),
     {label:'Copy path', icon:'link', run:() => copyText(loc, 'Path copied')}, '-',
     {label:'Remove from Network', icon:'x', run:() => { S.servers = S.servers.filter(x => !samePath(x, loc)); persist(); renderSide(); }}]));
-  const nd = S.drives.find(d => d.remote && samePath(d.path, loc));
+  const nd = S.allDrives.find(d => d.remote && samePath(d.path, loc));
   showMenu(e.clientX, e.clientY, [...(nd ? [{label:`Disconnect ${nd.letter}:`, icon:'x', run:() => unmapDrive(nd)}, '-'] : []),{label:'Open', icon:'open', run:() => go(loc)}, {label:'Open in new tab', icon:'tab', run:() => newTabAt(loc)}, ...termItems(loc), {label:'Copy path', icon:'link', run:() => copyText(loc, 'Path copied')},
     ...(place || isRoot(loc) ? [] : ['-', {label:pinned ? 'Remove from Favorites' : 'Add to Favorites', icon:'pin', run:() => pinToggle(loc)}])]);
 });
@@ -5073,6 +5224,8 @@ document.addEventListener('keydown', e => {
   }
   if (!$('#modal').hidden){ if (k === 'Escape') closeModal(); return; }
   if (QL.open){ qlKey(e); return; }
+  if (ctrl && e.shiftKey && k.toLowerCase() === 'p'){ e.preventDefault(); openPalette('>'); return; }
+  if (ctrl && e.shiftKey && k.toLowerCase() === 'h'){ e.preventDefault(); openUndoHistory(); return; }
   if (ctrl && k.toLowerCase() === 'k'){ e.preventDefault(); openPalette(); return; }
   if (ctrl && k === ','){ e.preventDefault(); openSettings(); return; }
   if ((ctrl && k.toLowerCase() === 'l') || (e.altKey && k.toLowerCase() === 'd')){ e.preventDefault(); editPath(); return; }

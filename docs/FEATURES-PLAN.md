@@ -319,3 +319,33 @@ Total: roughly 40–45 hours.
   masked again after Edit → Done.
 - 2026-12-11: Sidebar: the Favorites section is called "Home"; folder rows have no expand arrows any more (a click opens
   the folder). Section headers (Network, Library, Tags) still fold.
+
+## Round 3 (2026-12-11)
+
+Picked from the idea list: 1 command palette, 2 undo history, 7 long path checker, 8 check copies, 11 7z and
+tar as folders, plus two drive fixes.
+
+- [x] Drives: letter first, "(C:) Local Disk" and "(H:) share (server)"; drives hidden by Explorer's NoDrives
+  policy (HKCU and HKLM) are left out of the sidebar, This PC and Ctrl+K, but a typed path opens them.
+  FILES_TEST_NODRIVES (a bit mask) replaces the registry for tests.
+- [x] Command palette: Ctrl+Shift+P (or ">" in Ctrl+K) lists every command, tool, sort, split view and setting
+  (switches turn on/off, choices like Theme: Dark, sidebar tools) without the short-list limit.
+- [x] Undo history: Ctrl+Shift+H or Tools → Undo history. The last 50 changes with times; click one to undo it
+  and everything after it, one step at a time with the same checks as Ctrl+Z (stops at the first that fails).
+- [x] Long path checker (Tools, or right-click a folder): paths over 259 characters, names over 255, trailing
+  space or dot, reserved names, characters Windows doesn't allow; with "Copy to" it shows each path's length in
+  the destination. Junctions aren't followed. Up to 5,000 findings.
+- [x] Check copies (Settings → Copy and move, off by default): the queue reads each copied file back and compares
+  every byte; a mismatch removes the copy, keeps a move's original and shows "N copies didn't match".
+- [x] 7z, tar, tar.gz and tgz open like folders (pure Rust: sevenz-rust2, tar, flate2), listings cached per file
+  size and date; copying out of them goes through the copy queue like ZIP. Whole-archive extract still uses
+  7-Zip or Windows' tar.
+
+Log:
+- 2026-12-11: Round 3 built. 47 Rust tests pass (new: check copies, long paths, tar/tar.gz, 7z via 7-Zip). Tested
+  in the app over CDP with FILES_TEST_NODRIVES=32: F: gone from the sidebar and This PC, "(C:) Lokal disk", typed
+  F:\ still opens; Ctrl+Shift+P lists 94 rows, "check copies" turns the setting on; a 5 MB copy showed "2 copies
+  checked"; undo history undid that copy, then 5 steps at once (3 new folders + renames); the long path checker
+  found 4 long paths, a trailing dot and nul.txt, and 4 more with a 200-character destination; Enter opened x.7z
+  and z.tgz as folders, a file copied out of the 7z arrived intact.
+

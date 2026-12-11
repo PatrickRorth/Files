@@ -29,6 +29,9 @@ zeroize = "1"
 sha1 = "0.10"
 md-5 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["bzip2", "ppmd"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "ico", "tiff"] }
 
 [target.'cfg(windows)'.dependencies]

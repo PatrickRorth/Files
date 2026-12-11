@@ -28,9 +28,9 @@ pub(super) fn count(paths: &[String], extract: bool) -> (u64, u64) {
         };
         match zip_inner {
             Some((zip, inner)) => {
-                let Ok(mut z) = archive::open(&zip) else { continue };
+                let Ok(all) = archive::all_items(&zip) else { continue };
                 let pre = format!("{}/", inner.to_lowercase());
-                for it in archive::items(&mut z) {
+                for it in all.iter() {
                     let l = it.name.to_lowercase();
                     if !it.dir && (inner.is_empty() || l == inner.to_lowercase() || l.starts_with(&pre)) {
                         files += 1;
@@ -71,65 +71,76 @@ impl Queue {
         });
     }
 
-    /// Extracts `inner` ("" = everything) from a ZIP into `d`. A folder or file inside the ZIP lands in `d` under
-    /// its own name; everything lands directly in `d`.
+    /// Extracts `inner` ("" = everything) from an archive Files can open (ZIP, 7z, tar) into `d`. A folder or file
+    /// inside it lands in `d` under its own name; everything lands directly in `d`.
     pub(super) fn extract_zip(&self, id: u64, zip: &Path, inner: &str, d: &Path) {
-        let mut z = match archive::open(zip) {
-            Ok(z) => z,
+        let all = match archive::all_items(zip) {
+            Ok(a) => a,
             Err(e) => return self.error(id, e),
         };
         let lower = inner.to_lowercase();
         let pre = format!("{lower}/");
-        let picked: Vec<archive::Item> = archive::items(&mut z)
-            .into_iter()
-            .filter(|it| {
-                let l = it.name.to_lowercase();
-                inner.is_empty() || l == lower || l.starts_with(&pre)
-            })
-            .collect();
+        let picks = |name: &str| {
+            let l = name.to_lowercase();
+            inner.is_empty() || l == lower || l.starts_with(&pre)
+        };
+        let picked: Vec<&archive::Item> = all.iter().filter(|it| picks(&it.name)).collect();
         if picked.is_empty() {
             return self.error(id, format!("“{inner}” isn't in {}.", zip.display()));
         }
         // Where an entry goes: relative to the picked folder's parent, so the folder itself is recreated.
         let cut = inner.rfind('/').map_or(0, |i| i + 1);
+        let rel_of = |name: &str| if inner.is_empty() { name.to_string() } else { name[cut..].to_string() };
         // Top-level items that existed before (folders get merged, which undo leaves alone).
         let mut existed: HashMap<String, bool> = HashMap::new();
         for it in &picked {
-            if !self.wait_if_paused(id) {
-                return;
+            let rel = rel_of(&it.name);
+            let top_name = rel.split('/').next().unwrap_or(&rel).to_string();
+            existed.entry(top_name.to_lowercase()).or_insert_with(|| d.join(&top_name).exists());
+        }
+        // Folders first (also empty ones), then the files in the archive's own order.
+        for it in picked.iter().filter(|it| it.dir) {
+            let rel = rel_of(&it.name);
+            let target = d.join(os_path(&rel));
+            if let Err(e) = std::fs::create_dir_all(&target) {
+                self.error(id, format!("{}: {}", target.display(), crate::friendly(e)));
+            } else if !rel.contains('/') {
+                self.add_result(id, &target, existed.get(&rel.to_lowercase()).copied().unwrap_or(false));
             }
-            let rel = if inner.is_empty() { it.name.clone() } else { it.name[cut..].to_string() };
+        }
+        let mut stopped = false;
+        let r = archive::for_each_file(zip, &|n| picks(n), &mut |it, reader| {
+            if !self.wait_if_paused(id) {
+                stopped = true;
+                return Ok(false);
+            }
+            let rel = rel_of(&it.name);
             let top_name = rel.split('/').next().unwrap_or(&rel).to_string();
             let top = d.join(&top_name);
-            let was = *existed.entry(top_name.to_lowercase()).or_insert_with(|| top.exists());
+            let was = existed.get(&top_name.to_lowercase()).copied().unwrap_or(false);
             let mut target = d.join(os_path(&rel));
-            if it.dir {
-                if let Err(e) = std::fs::create_dir_all(&target) {
-                    self.error(id, format!("{}: {}", target.display(), crate::friendly(e)));
-                } else if !rel.contains('/') {
-                    self.add_result(id, &target, was);
-                }
-                continue;
-            }
             let parent = target.parent().unwrap_or(d).to_path_buf();
             if let Err(e) = std::fs::create_dir_all(&parent) {
                 self.error(id, format!("{}: {}", parent.display(), crate::friendly(e)));
-                continue;
+                return Ok(true);
             }
             if let Ok(tm) = std::fs::symlink_metadata(&target) {
                 if tm.is_dir() {
                     self.error(id, format!("{}: there is a folder with that name.", target.display()));
-                    continue;
+                    return Ok(true);
                 }
                 match self.decide_info(id, (it.size, it.modified as u64, false), &target) {
-                    None => return,
+                    None => {
+                        stopped = true;
+                        return Ok(false);
+                    }
                     Some(Choice::Skip) => {
                         self.with(id, |j| {
                             j.skipped += 1;
                             j.done_files += 1;
                         });
                         self.progress(id, it.size, None);
-                        continue;
+                        return Ok(true);
                     }
                     Some(Choice::Keep) => {
                         let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -138,44 +149,50 @@ impl Queue {
                     Some(Choice::Replace) => {
                         if let Err(e) = crate::discard_replaced(&target) {
                             self.error(id, format!("{}: couldn't replace it ({e}).", target.display()));
-                            continue;
+                            return Ok(true);
                         }
                         self.with(id, |j| j.replaced.push(target.to_string_lossy().into_owned()));
                     }
                 }
             }
-            let Some(idx) = it.index else { continue };
             let label = it.name.rsplit('/').next().unwrap_or(&it.name).to_string();
             self.progress(id, 0, Some(&label));
-            match self.write_entry(id, &mut z, idx, &target) {
+            match self.write_entry(id, reader, &target) {
                 Ok(true) => {
                     set_mtime(&target, it.modified);
                     self.with(id, |j| j.done_files += 1);
                     // A file at the top keeps its final name (it may have become "name (2)").
                     self.add_result(id, if rel.contains('/') { &top } else { &target }, was && rel.contains('/'));
+                    Ok(true)
                 }
                 Ok(false) => {
                     let _ = std::fs::remove_file(&target);
-                    return;
+                    stopped = true;
+                    Ok(false)
                 }
                 Err(e) => {
                     let _ = std::fs::remove_file(&target);
                     self.error(id, format!("{}: {e}", it.name));
+                    Ok(true)
                 }
+            }
+        });
+        if let Err(e) = r {
+            if !stopped {
+                self.error(id, e);
             }
         }
     }
 
     /// Streams one entry to `target` with progress. Ok(false) = the job was stopped.
-    fn write_entry(&self, id: u64, z: &mut archive::Zip, idx: usize, target: &Path) -> Result<bool, String> {
-        let mut f = z.by_index(idx).map_err(|e| e.to_string())?;
+    fn write_entry(&self, id: u64, f: &mut dyn Read, target: &Path) -> Result<bool, String> {
         let mut out = std::fs::File::options().write(true).create_new(true).open(target).map_err(crate::friendly)?;
         let mut buf = vec![0u8; CHUNK];
         loop {
             if !self.wait_if_paused(id) {
                 return Ok(false);
             }
-            let n = f.read(&mut buf).map_err(|e| format!("couldn't read it from the ZIP ({e})"))?;
+            let n = f.read(&mut buf).map_err(|e| format!("couldn't read it from the archive ({e})"))?;
             if n == 0 {
                 return Ok(true);
             }

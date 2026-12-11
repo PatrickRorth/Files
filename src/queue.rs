@@ -60,6 +60,12 @@ pub struct Job {
     /// Items that were replaced (they went to the Recycle Bin), so undo can bring them back.
     pub replaced: Vec<String>,
     pub conflict: Option<Conflict>,
+    /// Read each copied file back and compare it with the original (moves remove the original only if it matches).
+    pub verify: bool,
+    /// Files that were read back and matched.
+    pub verified: u64,
+    /// Files whose copy didn't match the original (the copy was removed, the original kept).
+    pub mismatched: u64,
     #[serde(skip)]
     pause: bool,
     #[serde(skip)]
@@ -123,7 +129,12 @@ impl Queue {
         }
     }
 
+    #[cfg(test)]
     pub fn add(&self, sources: Vec<String>, dest: String, kind: &str) -> u64 {
+        self.add_with(sources, dest, kind, false)
+    }
+
+    pub fn add_with(&self, sources: Vec<String>, dest: String, kind: &str, verify: bool) -> u64 {
         let copy = kind != "move";
         let kind = kind.to_string();
         let id;
@@ -135,7 +146,7 @@ impl Queue {
             s.jobs.push_back(Job {
                 id, copy, kind, dest, sources, status: "queued".into(), total_bytes: 0, done_bytes: 0, total_files: 0, done_files: 0,
                 skipped: 0, current: String::new(), bytes_per_sec: 0, error_count: 0, errors: vec![], results: vec![], moved_from: vec![],
-                merged: vec![], replaced: vec![], conflict: None, pause: false, cancel: false, answer: None, for_all: None, sample: (None, 0),
+                merged: vec![], replaced: vec![], conflict: None, verify, verified: 0, mismatched: 0, pause: false, cancel: false, answer: None, for_all: None, sample: (None, 0),
             });
             start_worker = !s.worker;
             s.worker = true;
@@ -452,6 +463,27 @@ impl Queue {
         self.progress(id, 0, Some(&label));
         match copy_file(self, id, s, &target) {
             Ok(()) => {
+                if self.with(id, |j| j.verify).unwrap_or(false) {
+                    self.progress(id, 0, Some(&format!("Checking {label}")));
+                    match same_content(s, &target, || self.wait_if_paused(id)) {
+                        Ok(true) => {
+                            self.with(id, |j| j.verified += 1);
+                        }
+                        Ok(false) => {
+                            let _ = std::fs::remove_file(&target);
+                            self.with(id, |j| j.mismatched += 1);
+                            self.error(id, format!("{}: the copy didn't match the original when it was read back, so the copy was removed{}.", s.display(), if copy { "" } else { " and the original kept" }));
+                            return None;
+                        }
+                        Err(e) => {
+                            let _ = std::fs::remove_file(&target);
+                            if !self.cancelled(id) {
+                                self.error(id, format!("{}: couldn't check the copy ({e}), so it was removed{}.", s.display(), if copy { "" } else { " and the original kept" }));
+                            }
+                            return None;
+                        }
+                    }
+                }
                 if !copy {
                     if let Err(e) = std::fs::remove_file(s) {
                         self.error(id, format!("{}: copied, but the original couldn't be removed ({}).", s.display(), crate::friendly(e)));
@@ -468,6 +500,42 @@ impl Queue {
                 None
             }
         }
+    }
+}
+
+/// Reads both files and compares every byte (after a copy, to catch a bad disk, network or USB stick).
+/// Ok(false) = they differ. Honors pause and stop.
+fn same_content(a: &Path, b: &Path, go_on: impl Fn() -> bool) -> Result<bool, String> {
+    use std::io::Read;
+    let (ma, mb) = (std::fs::metadata(a).map_err(crate::friendly)?, std::fs::metadata(b).map_err(crate::friendly)?);
+    if ma.len() != mb.len() {
+        return Ok(false);
+    }
+    let mut fa = std::fs::File::open(a).map_err(crate::friendly)?;
+    let mut fb = std::fs::File::open(b).map_err(crate::friendly)?;
+    let (mut ba, mut bb) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    loop {
+        if !go_on() {
+            return Err("stopped".into());
+        }
+        let n = read_full(&mut fa, &mut ba).map_err(crate::friendly)?;
+        let m = read_full(&mut fb, &mut bb).map_err(crate::friendly)?;
+        if n != m || ba[..n] != bb[..m] {
+            return Ok(false);
+        }
+        if n == 0 {
+            return Ok(true);
+        }
+    }
+    fn read_full(f: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut n = 0;
+        while n < buf.len() {
+            match f.read(&mut buf[n..])? {
+                0 => break,
+                k => n += k,
+            }
+        }
+        Ok(n)
     }
 }
 
@@ -569,6 +637,34 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         panic!("job didn't finish: {:?}", q.list().into_iter().find(|j| j.id == id));
+    }
+
+    #[test]
+    fn verifies_copies_and_moves() {
+        let d = std::env::temp_dir().join(format!("files-verify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("Out")).unwrap();
+        std::fs::write(d.join("a.bin"), vec![7u8; 3 << 20]).unwrap();
+        std::fs::write(d.join("b.bin"), b"bbb").unwrap();
+        let q = Queue::default();
+        let s = |p: &str| d.join(p).to_string_lossy().into_owned();
+        let id = q.add_with(vec![s("a.bin")], s("Out"), "copy", true);
+        let j = wait_done(&q, id);
+        assert_eq!((j.verified, j.mismatched, j.error_count), (1, 0, 0), "{j:?}");
+        // A move to another folder on the same drive is a rename: nothing to read back.
+        let id = q.add_with(vec![s("b.bin")], s("Out"), "move", true);
+        let j = wait_done(&q, id);
+        assert_eq!((j.verified, j.error_count), (0, 0), "{j:?}");
+        assert!(d.join("Out/b.bin").exists() && !d.join("b.bin").exists());
+        // The comparison itself spots a single changed byte and a different length.
+        let mut other = vec![7u8; 3 << 20];
+        other[2 << 20] = 8;
+        std::fs::write(d.join("c.bin"), &other).unwrap();
+        assert!(!same_content(&d.join("a.bin"), &d.join("c.bin"), || true).unwrap());
+        std::fs::write(d.join("c.bin"), b"short").unwrap();
+        assert!(!same_content(&d.join("a.bin"), &d.join("c.bin"), || true).unwrap());
+        assert!(same_content(&d.join("a.bin"), &d.join("Out/a.bin"), || true).unwrap());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

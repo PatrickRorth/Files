@@ -154,9 +154,11 @@ Nothing readable is written to the PC.
 - **Another Windows user on your PC:** can't read them. "Remember on this PC" is protected by your Windows login
   (DPAPI), and it's useless without `notes.key` on `H:`.
 - **Forgot the password:** use the recovery code shown once at setup, then pick a new password.
-- **Two kinds of note:** pick when you click New note. *Copy each line on its own* gives every line its own copy
-  button (commands, paths). *One text* shows the lines together and copies them as one piece. Switch later with
-  the drop-down next to the title.
+- **New note** opens straight in edit mode. While editing you choose *One text* (shown and copied as one piece)
+  or *Copy each line* (every line gets its own copy button), and whether the note is *Secret*. These options
+  only show while editing.
+- **Secret notes** show as `**********`. **Show** and **Edit** ask for your notes password first, so Secret can't
+  be switched off without it. Copy works without showing. Leaving the note masks it again.
 - **Lock:** locks right away and stays locked, also with "Remember on this PC", until you click Unlock (no
   password needed when it's remembered).
 - **Copy-paste:** Ctrl+K finds a note by title and Enter copies it. Lines of a

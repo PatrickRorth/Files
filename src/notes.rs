@@ -324,6 +324,15 @@ pub fn save(json: &str) -> Result<(), String> {
     with_session(|s| write_vault(&s.dir, &s.dek, json))
 }
 
+/// Checks the password while the notes are unlocked (to show or edit a secret note). Changes nothing.
+pub fn verify(password: &str) -> Result<(), String> {
+    let dir = with_session(|s| Ok(s.dir.clone()))?;
+    let kf = read_key_file(&dir)?;
+    let secret = b64d(&kf.secret)?;
+    let kek = derive(password, &kf.kdf, &secret, b"files-notes-password-v1")?;
+    open(&kek, &kf.wrap, WRAP_AAD).map(|_| ()).ok_or_else(|| "That password isn't right.".to_string())
+}
+
 /// Keeps the unlocked session alive (the UI calls this while you use the notes).
 pub fn touch() -> Result<(), String> {
     with_session(|_| Ok(()))
@@ -586,7 +595,9 @@ mod tests {
         assert!(save("{}").unwrap_err().starts_with("LOCKED"));
         assert_eq!(unlock(&dir, Some("wrong password"), None, false).err().unwrap(), "That password isn't right.");
         assert!(unlock(&dir, Some("correct horse"), None, false).unwrap().notes.contains("æøå"));
+        assert!(verify("correct horse").is_ok() && verify("wrong").is_err());
         lock();
+        assert!(verify("correct horse").unwrap_err().starts_with("LOCKED"));
         // Remembered on this PC.
         assert!(unlock(&dir, None, None, false).unwrap().notes.contains("æøå"));
         lock();

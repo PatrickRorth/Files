@@ -360,6 +360,10 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .ntext .iconbtn{flex:none}
 #nMode{height:28px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);color:var(--fg);padding:0 8px;font:inherit;font-size:12px;outline:none}
 .nsp{height:6px}
+.nhead{margin:0;font-size:16px;display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nhead .ic{width:15px;height:15px;color:var(--fg3)}
+.nask{flex-wrap:wrap}
+.nask input{height:28px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);color:var(--fg);padding:0 8px;font:inherit;outline:none;width:200px}
 .nhidden{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--fg2);padding:8px 10px;background:var(--side);border-radius:8px}
 .gtop{gap:6px}
 .gtop select,.gtop input{height:28px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);color:var(--fg);padding:0 8px;font:inherit;font-size:12.5px;outline:none}
@@ -3283,7 +3287,7 @@ setInterval(async () => {
   catch {}
 }, 30e3);
 // Notes open in a tab of their own: the note list takes the sidebar, the open note fills the middle.
-const NUI = {cur:null, editing:false, shown:new Set(), q:null};
+const NUI = {cur:null, editing:false, shown:new Set(), q:null, ask:null};
 const notesOn = () => T().loc === NOTES_LOC;
 NOTES.win = {get isConnected(){ return notesOn(); }, render:msg => notesDraw(msg)};
 function openNotes(){
@@ -3426,6 +3430,7 @@ async function notesDraw(msg){
     const lines = n ? n.body.split('\n') : [];
     const whole = n && n.mode === 'text';
     const show = n && (!n.secret || shown.has(n.id));
+    const ask = n && NUI.ask && NUI.ask.id === n.id ? NUI.ask.what : null;
     side.innerHTML = `<nav class="side-scroll"><div class="sgroup"><div class="slabel">Notes${query ? ' matching “' + esc(T().q.trim()) + '”' : ''}</div>
         ${list.map(x => `<button class="sitem${x.id === cur ? ' active' : ''}" data-n="${x.id}"><span class="tw none"></span>${ic(x.secret ? 'eye' : x.mode === 'text' ? 'doc' : 'note')}<span class="lb">${esc(x.title || 'Untitled')}</span></button>`).join('') || `<p class="thint" style="padding:4px 8px">${query ? 'No notes match. Clear the search box above.' : 'No notes yet.'}</p>`}</div></nav>
       <div class="side-foot"><button class="btn sm primary" id="nNew">${ic('plus')}New note</button><button class="sitem" id="nBack"><span class="tw none"></span>${ic('back')}<span class="lb">Back to folders</span></button></div>`;
@@ -3434,45 +3439,70 @@ async function notesDraw(msg){
       <div class="trow nbar"><span class="nok">${ic('lock')}Unlocked</span><span class="thint" id="nSaved">Encrypted in ${esc(NOTES.dir)}</span>
         <span style="margin-left:auto"></span><button class="btn sm" id="nMore">Options</button><button class="btn sm" id="nLock">${ic('lock')}Lock</button></div>
         <div class="nview">${n ? `
-          <div class="trow"><input id="nTitle" class="ntitle" value="${esc(n.title)}" placeholder="Title" spellcheck="false">
-            <select id="nMode" title="How the note is shown and copied"><option value="lines"${whole ? '' : ' selected'}>Copy each line</option><option value="text"${whole ? ' selected' : ''}>One text</option></select>
-            <label class="ncheck" title="Hide the text until you click Show, and clear copies from the clipboard after 30 seconds"><input type="checkbox" id="nSecret" ${n.secret ? 'checked' : ''}>Secret</label>
-            <button class="btn sm" id="nCopyAll">${ic('copy')}Copy all</button>
-            <button class="btn sm" id="nEdit">${editing ? 'Done' : 'Edit'}</button>
-            <button class="btn sm danger" id="nDel" title="Delete this note">${ic('trash')}</button></div>
-          ${editing ? `<textarea id="nBody" class="nbody" spellcheck="false" placeholder="${whole ? 'Write or paste the text. It is shown and copied as one piece.' : 'One command, path or snippet per line. Each line gets its own copy button.'}">${esc(n.body)}</textarea>`
-            : `<div class="nlines">${n.secret && !show ? `<div class="nhidden">${ic('eye')}This note is secret. <button class="btn sm" id="nShow">Show</button> Copy buttons work without showing it.</div>` : ''}
-              ${whole ? (n.body.trim() ? `<div class="ntext" title="Click to copy the whole text"><pre>${show ? esc(n.body) : '••••••••••'}</pre><button class="iconbtn" title="Copy the whole text">${ic('copy')}</button></div>` : '<p class="thint">Empty. Click Edit to write.</p>')
-              : lines.map((l, i) => l.trim() ? `<div class="nline" data-l="${i}"><span>${show ? esc(l) : '••••••••••'}</span><button class="iconbtn" title="Copy this line">${ic('copy')}</button></div>` : '<div class="nsp"></div>').join('') || '<p class="thint">Empty. Click Edit to write.</p>'}</div>`}` : '<p class="thint">Click New note at the bottom left to get started.</p>'}</div>
+          ${editing ? `<div class="trow"><input id="nTitle" class="ntitle" value="${esc(n.title)}" placeholder="Title" spellcheck="false">
+              <select id="nMode" title="How the note is shown and copied"><option value="text"${whole ? ' selected' : ''}>One text</option><option value="lines"${whole ? '' : ' selected'}>Copy each line</option></select>
+              <label class="ncheck" title="Masked until you type your password, and copies are cleared from the clipboard after 30 seconds"><input type="checkbox" id="nSecret" ${n.secret ? 'checked' : ''}>Secret</label>
+              <button class="btn sm primary" id="nEdit">Done</button>
+              <button class="btn sm danger" id="nDel" title="Delete this note">${ic('trash')}</button></div>
+            <textarea id="nBody" class="nbody" spellcheck="false" placeholder="${whole ? 'Write or paste the text. It is shown and copied as one piece.' : 'One command, path or snippet per line. Each line gets its own copy button.'}">${esc(n.body)}</textarea>`
+          : `<div class="trow"><h3 class="nhead">${n.secret ? ic('eye') : ''}${esc(n.title || 'Untitled')}</h3><span class="thint">${n.secret ? 'Secret · ' : ''}${whole ? 'One text' : 'Each line copies on its own'}</span>
+              <span style="margin-left:auto"></span>
+              <button class="btn sm" id="nCopyAll">${ic('copy')}Copy all</button>
+              <button class="btn sm" id="nEdit">${ic('pencil')}Edit</button>
+              <button class="btn sm danger" id="nDel" title="Delete this note">${ic('trash')}</button></div>
+            ${ask ? `<div class="nhidden nask">${ic('lock')}<span>Type your notes password to ${ask === 'edit' ? 'edit' : 'see'} this secret note.</span><input type="password" id="nAskPw" autocomplete="current-password"><button class="btn sm primary" id="nAskGo">${ask === 'edit' ? 'Edit' : 'Show'}</button><button class="btn sm" id="nAskNo">Cancel</button><span class="thint" id="nAskMsg"></span></div>`
+              : n.secret && !show ? `<div class="nhidden">${ic('eye')}This note is secret. <button class="btn sm" id="nShow">Show</button> Copy works without showing it.</div>` : ''}
+            <div class="nlines">${whole ? (n.body.trim() ? `<div class="ntext" title="Click to copy the whole text"><pre>${show ? esc(n.body) : '**********'}</pre><button class="iconbtn" title="Copy the whole text">${ic('copy')}</button></div>` : '<p class="thint">Empty. Click Edit to write.</p>')
+              : lines.map((l, i) => l.trim() ? `<div class="nline" data-l="${i}"><span>${show ? esc(l) : '**********'}</span><button class="iconbtn" title="Copy this line">${ic('copy')}</button></div>` : (show ? '<div class="nsp"></div>' : '')).join('') || '<p class="thint">Empty. Click Edit to write.</p>'}</div>`}
+` : '<p class="thint">Click New note at the bottom left to get started.</p>'}</div>
       </div>`;
     $w('#nLock').onclick = async () => {
       $w('#nLock').disabled = true;
       clearTimeout(NOTES.saveT);
       if (NOTES.data) await invoke('notes_save', {json:JSON.stringify(NOTES.data)}).catch(() => {});
       await invoke('notes_lock').catch(() => {});
-      NOTES.held = true; shown.clear(); editing = false; keep();
+      NOTES.held = true; shown.clear(); NUI.ask = null; editing = false; keep();
       notesLocked('Locked.'); toast('Notes locked');
     };
     $w('#nMore').onclick = e => { const r = e.target.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, [
       {label:'Change password…', icon:'lock', run:drawNewPassword},
       {label:'Forget the password on this PC', icon:'x', run:() => invoke('notes_forget').then(() => toast('Forgotten. Files asks for the password next time.'))},
       {label:'Open the notes folder', icon:'folder', run:() => go(NOTES.dir)}]); };
-    const newNote = mode => { const x = {id:noteId(), title:'', body:'', secret:false, mode, updated:Date.now()}; NOTES.data.notes.push(x); cur = x.id; editing = true; if (T().q){ T().q = ''; $('#search').value = ''; } notesSave(); drawNotes(); $w('#nTitle').focus(); };
-    $w('#nNew').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, [{label:'New note', header:true},
-      {label:'Copy each line on its own', icon:'copy', run:() => newNote('lines')},
-      {label:'One text, copied as a whole', icon:'note', run:() => newNote('text')}]); };
-    w.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { cur = b.dataset.n; editing = false; drawNotes(); notesTouch(); });
+    const newNote = mode => { const x = {id:noteId(), title:'', body:'', secret:false, mode, updated:Date.now()}; shown.add(x.id); NOTES.data.notes.push(x); cur = x.id; editing = true; if (T().q){ T().q = ''; $('#search').value = ''; } notesSave(); drawNotes(); $w('#nTitle').focus(); };
+    $w('#nNew').onclick = () => newNote('text');
+    // Leaving a note hides its secret text again.
+    w.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { if (b.dataset.n !== cur){ shown.delete(cur); NUI.ask = null; } cur = b.dataset.n; editing = false; drawNotes(); notesTouch(); });
     if (!n) return;
     const touch = () => { n.updated = Date.now(); notesSave(); notesTouch(); };
-    $w('#nTitle').oninput = e => { n.title = e.target.value; touch(); const it = w.querySelector(`[data-n="${n.id}"] .lb`); if (it) it.textContent = n.title || 'Untitled'; };
-    $w('#nMode').onchange = e => { n.mode = e.target.value; touch(); drawNotes(); };
-    $w('#nSecret').onchange = e => { n.secret = e.target.checked; shown.delete(n.id); touch(); drawNotes(); };
-    $w('#nCopyAll').onclick = () => notesCopy(n.body, n.secret, `Copied “${n.title || 'note'}”`);
-    $w('#nEdit').onclick = () => { editing = !editing; keep(); drawNotes(); if (editing) $w('#nBody').focus(); };
+    if ($w('#nTitle')) $w('#nTitle').oninput = e => { n.title = e.target.value; touch(); const it = w.querySelector(`[data-n="${n.id}"] .lb`); if (it) it.textContent = n.title || 'Untitled'; };
+    if ($w('#nMode')) $w('#nMode').onchange = e => { n.mode = e.target.value; touch(); drawNotes(); };
+    if ($w('#nSecret')) $w('#nSecret').onchange = e => { n.secret = e.target.checked; touch(); drawNotes(); };
+    if ($w('#nCopyAll')) $w('#nCopyAll').onclick = () => notesCopy(n.body, n.secret, `Copied “${n.title || 'note'}”`);
+    // A secret note opens for editing only after the password, so Secret can't be switched off without it.
+    $w('#nEdit').onclick = () => {
+      if (!editing && n.secret && !shown.has(n.id)){ NUI.ask = {id:n.id, what:'edit'}; drawNotes(); $w('#nAskPw').focus(); return; }
+      editing = !editing; keep(); drawNotes(); if (editing) $w('#nBody').focus();
+    };
     $w('#nDel').onclick = () => modal({title:`Delete “${n.title || 'Untitled'}”?`, body:'The note is removed from your encrypted notes. This can’t be undone.', confirm:'Delete', danger:true, run:() => {
       NOTES.data.notes = NOTES.data.notes.filter(x => x !== n); cur = null; keep(); notesSave(true); drawNotes(); }});
     if ($w('#nBody')) $w('#nBody').oninput = e => { n.body = e.target.value; touch(); };
-    if ($w('#nShow')) $w('#nShow').onclick = () => { shown.add(n.id); drawNotes(); };
+    if ($w('#nShow')) $w('#nShow').onclick = () => { NUI.ask = {id:n.id, what:'show'}; drawNotes(); $w('#nAskPw').focus(); };
+    if ($w('#nAskPw')){
+      const goAsk = async () => {
+        const pw = $w('#nAskPw').value; if (!pw) return;
+        $w('#nAskGo').disabled = true; say('#nAskMsg', 'Checking…');
+        try {
+          await invoke('notes_verify', {password:pw});
+          const what = NUI.ask.what; NUI.ask = null; shown.add(n.id);
+          if (what === 'edit') editing = true;
+          keep(); drawNotes(); notesTouch();
+          if (editing) $w('#nBody').focus();
+        } catch (e){ const m = String(e); if (/^(LOCKED|NOTREACHABLE)/.test(m)) return notesLocked(m); $w('#nAskGo').disabled = false; say('#nAskMsg', clean(m), true); $w('#nAskPw').select(); }
+      };
+      $w('#nAskGo').onclick = goAsk;
+      $w('#nAskPw').addEventListener('keydown', e => { if (e.key === 'Enter') goAsk(); if (e.key === 'Escape'){ NUI.ask = null; drawNotes(); } });
+      $w('#nAskNo').onclick = () => { NUI.ask = null; drawNotes(); };
+    }
     if ($w('.ntext')) $w('.ntext').onclick = () => notesCopy(n.body, n.secret, 'Text copied');
     w.querySelectorAll('.nline').forEach(r => r.onclick = () => notesCopy(lines[+r.dataset.l].trim(), n.secret, 'Line copied'));
   }

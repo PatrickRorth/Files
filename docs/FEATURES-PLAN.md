@@ -310,3 +310,7 @@ Total: roughly 40–45 hours.
 - 2026-12-11: Notes folder is picked once per PC on first open (suggests H:\Files, Browse…), saved in
   %LOCALAPPDATA%\Files\notes-location.txt; Rust refuses a second pick. Tested: bad parent rejected, setup in
   the picked folder, notes.key + notes.vault created there, changing it again refused.
+- 2026-12-11: Note options (One text / Copy each line, Secret) only in edit mode; New note opens editing (no
+  menu). Secret notes fully masked; Show and Edit need the password (notes_verify, checks it against notes.key
+  without changing anything). Tested in a separate test folder: wrong password refused, right one shows, Edit
+  asks first, masked again after leaving the note.

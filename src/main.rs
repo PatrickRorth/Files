@@ -1393,6 +1393,11 @@ async fn notes_save(json: String) -> Res<()> {
 }
 
 #[tauri::command]
+async fn notes_verify(password: String) -> Res<()> {
+    blocking(move || notes::verify(&password)).await
+}
+
+#[tauri::command]
 async fn notes_touch() -> Res<()> {
     blocking(notes::touch).await
 }
@@ -2132,6 +2137,7 @@ fn main() {
             robojobs_run,
             pick_folder,
             notes_set_location,
+            notes_verify,
             notes_suggested,
             startup_request,
             default_fm_status,

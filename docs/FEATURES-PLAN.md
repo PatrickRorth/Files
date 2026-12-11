@@ -301,3 +301,9 @@ Total: roughly 40–45 hours.
   Previous versions: snapshot list asked from the item's own folder up to the share root (root may be unreadable
   or a DFS link), 64 KB buffer and ERROR_MORE_DATA accepted, and a diagnostic note in the window. Tested notes in
   the app (lock/reopen/unlock, both modes); versions note checked on \\localhost\C$ (loopback answers error 1).
+- 2026-12-11: Build script scripts/build-installer.ps1 (build number +1 per build, Files_x64_EN_<version>.exe on
+  the Desktop, About reads the version). UI: eye button "Hidden files" next to Tools replaces the sidebar switch;
+  sidebar bottom shows tools picked in Settings → Sidebar (default Previous versions, Notes, Compare folders);
+  Notes open in their own tab (note list in the sidebar, note in the middle, toolbar search filters notes, file
+  shortcuts and drag/marquee off there). Tested in the app over CDP: eye toggle, settings pick, notes tab setup,
+  both note modes, toolbar search, typing survives F5, lock/unlock, Back to folders.

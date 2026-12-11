@@ -119,6 +119,12 @@ ZIPs open read-only. Right-click a ZIP for Extract here or Extract to “name\�
 “name.zip”; these run in the copy queue. 7z, rar and tar archives extract through 7-Zip if it's installed,
 otherwise through Windows' own tar.
 
+## Hidden files and sidebar tools
+
+The eye button next to Tools (the wrench) shows or hides hidden files: crossed out while they're hidden,
+highlighted while they're shown (Ctrl+H does the same). The bottom of the sidebar has shortcuts to your tools,
+at first Previous versions, Notes and Compare folders. Pick which ones under Settings → Sidebar.
+
 ## Previous versions
 
 Right-click a file or folder → **Previous versions…** (or Tools → Previous versions for the open folder). Like
@@ -137,7 +143,8 @@ empty list) says what Files asked the server and what it answered, including the
 
 ## Encrypted notes
 
-Tools → Notes (or Ctrl+K, "Notes"). Notes are stored only on the `H:` network drive, in `H:\Files`:
+Tools → Notes (or Ctrl+K, "Notes") opens Notes in a tab of its own: the note list fills the left side, the open
+note the middle, and the search box searches your notes. **Back to folders** (bottom left) returns. Notes are stored only on the `H:` network drive, in `H:\Files`:
 `notes.vault` (the notes, AES-256-GCM) and `notes.key` (the key, wrapped by your password through Argon2id).
 The folder is fixed and can't be changed. Nothing readable is written to the PC.
 

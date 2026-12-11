@@ -165,6 +165,8 @@ input,textarea{font:inherit;color:inherit;user-select:text}
 .sitem .mini.full i{background:var(--warn)}
 .tdot{width:9px;height:9px;border-radius:50%;flex:none;margin:0 3.5px}
 .side-foot{border-top:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+.side-foot.stools{padding:8px 10px;gap:1px}
+.side-foot.stools .slabel{padding-top:2px}
 .toggle{display:flex;align-items:center;gap:10px;padding:5px 6px;border-radius:7px;color:var(--fg2);width:100%;text-align:left}
 .toggle:hover{background:var(--hover);color:var(--fg)}
 .toggle .sw{margin-left:auto;width:30px;height:17px;border-radius:9px;background:var(--line2);position:relative;transition:background .15s}
@@ -341,7 +343,11 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .nitem:hover{background:var(--hover)}.nitem.on{background:var(--sel)}
 .nitem span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nitem .ic{width:13px;height:13px;color:var(--fg3);flex:none}
-.nview{display:flex;flex-direction:column;gap:8px;min-height:0}
+.nview{display:flex;flex-direction:column;gap:8px;min-height:0;flex:1}
+.npage{padding:16px 22px;display:flex;flex-direction:column;gap:12px;min-height:100%;box-sizing:border-box}
+.npage .nbody{min-height:320px}
+.app.notes-mode #lochead,.app.notes-mode #notice,.app.notes-mode #grepbar,.app.notes-mode #slot1,.app.notes-mode #psplit,.app.notes-mode #status,.app.notes-mode #bSplit,.app.notes-mode #bHidden,.app.notes-mode #bPreview,.app.notes-mode #sGrep{display:none!important}
+.app.notes-mode .side-foot .btn{justify-content:center}
 .nbody{flex:1;min-height:200px;resize:none;border:1px solid var(--line2);border-radius:10px;background:var(--bg);color:var(--fg);padding:10px 12px;font:12.5px/1.6 var(--f-mono);outline:none}
 .nbody:focus{border-color:var(--accent)}
 .nlines{flex:1;overflow:auto;display:flex;flex-direction:column;gap:5px;min-height:0}
@@ -788,6 +794,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
       <div class="crumbs" id="crumbs" title="Click empty space to type a path (Ctrl+L)"></div>
       <button class="idbtn" id="bIdent" aria-label="Account used by this tab"></button>
       <label class="search"><span id="sIcon"></span><input id="search" type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search"><button type="button" class="sgrep" id="sGrep" title="Search inside files (Ctrl+Shift+F)" aria-label="Search inside files" aria-pressed="false"></button></label>
+      <button class="iconbtn" id="bHidden" title="Hidden files" aria-label="Hidden files" aria-pressed="false"></button>
       <button class="iconbtn" id="bTools" title="Tools" aria-label="Tools"></button>
       <button class="iconbtn" id="bSplit" title="Split view (Ctrl+Shift+S)" aria-label="Split view"></button>
       <button class="iconbtn" id="bPreview" title="Inspector (Alt+P)" aria-label="Toggle inspector"></button>
@@ -831,7 +838,7 @@ const WIN = /Windows/.test(navigator.userAgent);
 const SEP = WIN ? '\\' : '/';
 const MOD = 'Ctrl+';
 const KEY = 'drawer-desktop:v1'; // kept from the earlier name so saved settings carry over
-const PC = '::pc', STARRED = '::starred', RECENT = '::recent', TRASH = '::trash';
+const PC = '::pc', STARRED = '::starred', RECENT = '::recent', TRASH = '::trash', NOTES_LOC = '::notes';
 const isPath = l => typeof l === 'string' && !l.startsWith('::');
 const KB = 1024, MB = KB * 1024, GB = MB * 1024, DAY = 864e5;
 
@@ -883,6 +890,7 @@ const ICONS = {
   tab:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h7V5"/>', refresh:'<path d="M20 11a8 8 0 0 0-14.6-4.5L3 9M3 4v5h5M4 13a8 8 0 0 0 14.6 4.5L21 15M21 20v-5h-5"/>',
   pc:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>', drive:'<rect x="3" y="7" width="18" height="10" rx="2.5"/><path d="M17 12h.01M3 13h18"/>',
   terminal:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>', eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/>',
   cmd:'<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>',
   lock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   wrench:'<path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8V20h3.2l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.6 2.6-2.4-.5-.5-2.4z"/>',
@@ -1043,7 +1051,7 @@ function removeIdentity(x){
     }});
 }
 let ITEMS = [], BY = new Map();
-const SET_DEFAULT = {theme:'system', density:'comfortable', singleClick:false, start:'last', showExt:true, thumbs:true, foldersFirst:true, confirmTrash:false, newTab:'current', trustCloud:true, showLibrary:true, showTags:true, copyMethod:'ask', collapsed:[]};
+const SET_DEFAULT = {theme:'system', density:'comfortable', singleClick:false, start:'last', showExt:true, thumbs:true, foldersFirst:true, confirmTrash:false, newTab:'current', trustCloud:true, showLibrary:true, showTags:true, copyMethod:'ask', collapsed:[], sideTools:['versions', 'notes', 'compare']};
 let SET = {...SET_DEFAULT};
 function applySettings(){
   if (SET.theme === 'system') document.documentElement.removeAttribute('data-theme');
@@ -1143,11 +1151,12 @@ function locName(loc){
   if (loc === STARRED) return 'Starred';
   if (loc === RECENT) return 'Recent folders';
   if (loc === TRASH) return 'Recycle Bin';
+  if (loc === NOTES_LOC) return 'Notes';
   if (loc.startsWith('::tag:')) return (TAGS.find(t => t.id === loc.slice(6)) || {name:'Tag'}).name;
   return displayName(loc);
 }
 function locIcon(loc){
-  if (loc === PC) return 'pc'; if (loc === STARRED) return 'star'; if (loc === RECENT) return 'clock'; if (loc === TRASH) return 'trash';
+  if (loc === PC) return 'pc'; if (loc === NOTES_LOC) return 'note'; if (loc === STARRED) return 'star'; if (loc === RECENT) return 'clock'; if (loc === TRASH) return 'trash';
   if (isPath(loc)){ if (isRoot(loc)) return 'drive'; const pl = S.places.find(p => samePath(p.path, loc)); if (pl) return PLACE_ICON[pl.id] || 'folder'; }
   return 'folder';
 }
@@ -1195,6 +1204,7 @@ async function loadDrives(){ try { S.drives = await invoke('drives'); } catch { 
 async function listLoc(loc, q, ident){
   const A = a => ident === undefined ? a : {...a, identity:ident};
   let raw;
+  if (loc === NOTES_LOC) return [];
   if (loc === PC){
     await loadDrives();
     raw = [...S.places.map(p => ({name:p.name, path:p.path, dir:true, place:p.id, size:0, modified:0})),
@@ -1398,7 +1408,15 @@ function render(){
   BY = new Map(ITEMS.map(e => [e.key, e]));
   for (const k of [...S.sel]) if (!BY.has(k)) S.sel.delete(k);
   if (S.focus && !BY.has(S.focus)) S.focus = null;
-  app.classList.toggle('no-preview', !S.preview);
+  const nm = T().loc === NOTES_LOC;
+  app.classList.toggle('no-preview', !S.preview || nm);
+  app.classList.toggle('notes-mode', nm);
+  if (nm){
+    renderTabs(); renderToolbar();
+    // Redraw the notes only when they aren't on screen yet or the search changed, so typing in a note isn't interrupted.
+    if (!main.querySelector('.npage') || NUI.q !== T().q) notesDraw();
+    return;
+  }
   renderSide(); renderTabs(); renderToolbar(); renderHead(); renderNotice(); renderMain(); renderPreview(); renderStatus(); renderPanes();
 }
 
@@ -1415,6 +1433,8 @@ function toggleTree(p){
   persist(); renderSide();
 }
 function renderSide(){
+  renderHiddenBtn();
+  if (T().loc === NOTES_LOC) return;
   const loc = T().q ? null : T().loc;
   const active = l => loc && (l === loc || (isPath(l) && isPath(loc) && samePath(l, loc)));
   // One sidebar row. Folders get a chevron that expands their subfolders, like Explorer's navigation pane.
@@ -1460,12 +1480,22 @@ function renderSide(){
         row(TRASH, 'Recycle Bin', ic('trash'))) : ''}
       ${SET.showTags ? group('tags', 'Tags', () => TAGS.map(t => { const n = Object.values(S.tags).filter(a => a.includes(t.id)).length; return row('::tag:' + t.id, t.name, tagDot(t.id), {extra:n ? `<span class="cnt">${n}</span>` : ''}); }).join('')) : ''}
     </nav>
-    <div class="side-foot">
-      <button class="toggle${S.hidden ? ' on' : ''}" data-act="hidden" role="switch" aria-checked="${S.hidden}">${ic('eye')}<span>Hidden items</span><span class="sw"></span></button>
-    </div>`;
+    ${sideTools()}`;
   $('#side .side-scroll').scrollTop = scroll;
 }
 
+// The tools picked in Settings → Sidebar, at the bottom of the sidebar.
+function sideTools(){
+  const list = (SET.sideTools || []).map(id => TOOLS.find(t => t.id === id)).filter(Boolean);
+  if (!list.length) return '';
+  return `<div class="side-foot stools"><div class="slabel">Tools</div>${list.map(t => `<button class="sitem" data-act="tool" data-arg="${t.id}"><span class="tw none"></span>${ic(t.icon)}<span class="lb">${esc(t.label)}</span></button>`).join('')}</div>`;
+}
+function renderHiddenBtn(){
+  const b = $('#bHidden'); if (!b) return;
+  b.innerHTML = ic(S.hidden ? 'eye' : 'eyeoff');
+  b.classList.toggle('on', S.hidden);
+  b.setAttribute('aria-pressed', S.hidden);
+}
 function renderTabs(){
   $('#tabs').innerHTML = S.tabs.map((tb, i) => {
     const t = tb.panes[tb.active] || tb.panes[0];
@@ -1606,6 +1636,7 @@ const badges = e => gitBadge(e) + (S.stars[e.path] ? `<span class="star-badge">$
 
 function renderMain(){
   const t = T();
+  if (t.loc === NOTES_LOC) return;
   const useCols = VIEW() === 'columns' && isPath(t.loc) && !t.q && !S.error;
   main.classList.toggle('mode-columns', useCols);
   if (S.error) return renderEmpty();
@@ -1672,7 +1703,7 @@ function renderEmpty(){
   else {
     const hiddenCount = S.raw.length - ITEMS.length;
     h = 'This folder is empty';
-    p = hiddenCount ? `${plural(hiddenCount, 'hidden item')} here. Turn on Hidden items in the sidebar to see ${hiddenCount === 1 ? 'it' : 'them'}.` : 'Drag files here from other windows, or create something new.';
+    p = hiddenCount ? `${plural(hiddenCount, 'hidden item')} here. Click the eye button next to Tools to see ${hiddenCount === 1 ? 'it' : 'them'}.` : 'Drag files here from other windows, or create something new.';
     actions = `<button class="btn sm primary" data-act="new-folder">${ic('folderplus')}New folder</button><button class="btn sm" data-act="new-file">${ic('fileplus')}New text document</button>`;
   }
   main.innerHTML = `<div class="empty"><div class="eic">${ic(icon)}</div><h3>${h}</h3><p>${p}</p>${actions ? `<div class="row">${actions}</div>` : ''}</div>`;
@@ -2524,9 +2555,10 @@ function settingsSections(){
       r('Start in', 'Where Files opens when you start it.', seg('start', [['last','Last tabs'],['pc','This PC'],['home','Home folder']]), 'startup launch open'),
       r('New tabs open', 'Where the + button and Ctrl+T take you.', seg('newTab', [['current','Current folder'],['pc','This PC'],['home','Home folder']]), 'new tab'),
     ]},
-    {id:'sidebar', label:'Sidebar', icon:'panel', desc:'What the left side shows.', rows:[
+    {id:'sidebar', label:'Sidebar', icon:'panel', desc:'What the left side shows, and which tools sit at its bottom.', rows:[
       r('Show Library', 'Recent folders, Starred and Recycle Bin.', sw(SET.showLibrary, 'data-toggle="showLibrary"'), 'recent starred recycle bin'),
       r('Show Tags', 'The colored tags you give files and folders.', sw(SET.showTags, 'data-toggle="showTags"'), 'colors labels'),
+      ...TOOLS.map(t => r(`${ic(t.icon)} ${esc(t.label)}`, 'Show this tool at the bottom of the sidebar.', sw((SET.sideTools || []).includes(t.id), `data-sidetool="${t.id}"`), 'tools sidebar pinned shortcut ' + t.label)),
     ]},
     {id:'deleting', label:'Deleting', icon:'trash', desc:'What happens when you delete.', rows:[
       r('Ask before moving to the Recycle Bin', 'Permanent deletes always ask.', sw(SET.confirmTrash, 'data-toggle="confirmTrash"'), 'confirm delete recycle bin'),
@@ -2604,6 +2636,8 @@ function openSettings(sec){
       if (sb){ setSec = sb.dataset.sec; setQuery = ''; $('#setFind').value = ''; renderSettings(); $('.set-body').scrollTop = 0; return; }
       const st = e.target.closest('[data-set]');
       if (st){ const k = st.dataset.set; let v = st.dataset.val; if (v === 'true' || v === 'false') v = v === 'true'; SET[k] = v; return settingsChanged(); }
+      const stl = e.target.closest('[data-sidetool]');
+      if (stl){ const id = stl.dataset.sidetool, cur = SET.sideTools || []; SET.sideTools = cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]; return settingsChanged(); }
       const t = e.target.closest('[data-toggle]');
       if (t){ const k = t.dataset.toggle; if (k === 'hidden'){ S.hidden = !S.hidden; S.tree.clear(); } else SET[k] = !SET[k]; return settingsChanged(); }
       const df = e.target.closest('[data-dfm], [data-dfmfix]');
@@ -3231,7 +3265,7 @@ function notesSave(now){
   clearTimeout(NOTES.saveT);
   const run = () => {
     if (!NOTES.data) return;
-    const st = NOTES.win && NOTES.win.isConnected ? NOTES.win.querySelector('#nSaved') : null;
+    const st = document.getElementById('nSaved');
     invoke('notes_save', {json:JSON.stringify(NOTES.data)}).then(() => { NOTES.touchAt = Date.now(); if (st) st.textContent = `Saved, encrypted, to ${notesDir()}`; })
       .catch(e => { const m = String(e); if (/^(LOCKED|NOTREACHABLE)/.test(m)) notesLocked(m); else if (st){ st.textContent = m; st.style.color = 'var(--danger)'; } });
   };
@@ -3250,20 +3284,39 @@ setInterval(async () => {
   try { const st = await invoke('notes_status'); if (!st.unlocked) notesLocked(st.keyFile ? 'Your notes locked themselves after 15 minutes without use.' : `NOTREACHABLE: Files can’t reach ${NOTES.dir}.`); }
   catch {}
 }, 30e3);
-async function openNotes(){
-  const w = toolWindow('Notes', 'note', '<div class="thint">Opening…</div>');
-  w.classList.add('wide', 'notes');
-  NOTES.win = w;
-  const body = w.querySelector('.tool-body'), $w = q => w.querySelector(q);
-  let cur = null, editing = false, query = '', shown = new Set();
+// Notes open in a tab of their own: the note list takes the sidebar, the open note fills the middle.
+const NUI = {cur:null, editing:false, shown:new Set(), q:null};
+const notesOn = () => T().loc === NOTES_LOC;
+NOTES.win = {get isConnected(){ return notesOn(); }, render:msg => notesDraw(msg)};
+function openNotes(){
+  const i = S.tabs.findIndex(t => t.loc === NOTES_LOC);
+  if (i < 0) return newTabAt(NOTES_LOC);
+  if (S.tab !== i){ S.tab = i; persist(); refresh(); }
+}
+function notesLeave(){ const t = T(); if (t.i > 0) histStep(-1); else go(PC); }
+async function notesDraw(msg){
+  if (!notesOn()) return;
+  const side = $('#side'), body = main, $w = q => side.querySelector(q) || body.querySelector(q);
+  const w = {querySelectorAll:q => [...side.querySelectorAll(q), ...body.querySelectorAll(q)], querySelector:$w};
+  NUI.q = T().q;
+  let cur = NUI.cur, editing = NUI.editing;
+  const shown = NUI.shown, query = T().q.trim().toLowerCase();
+  const keep = () => { NUI.cur = cur; NUI.editing = editing; };
+  const page = html => { body.innerHTML = `<div class="npage">${html}</div>`; };
+  const lockedSide = () => {
+    side.innerHTML = `<nav class="side-scroll"><div class="sgroup"><div class="slabel">Notes</div><p class="thint" style="padding:0 8px">Locked. Unlock in the middle to see your notes.</p></div></nav>
+      <div class="side-foot"><button class="sitem" id="nBack"><span class="tw none"></span>${ic('back')}<span class="lb">Back to folders</span></button></div>`;
+    $w('#nBack').onclick = notesLeave;
+  };
   const say = (sel, m, bad) => { const e = $w(sel); if (e){ e.textContent = m || ''; e.style.color = bad ? 'var(--danger)' : ''; } };
   const clean = m => String(m).replace(/^(PASSWORD|LOCKED|NOTREACHABLE):\s*/, '');
-  w.render = async msg => {
+  const render = async msg => {
     NOTES.dir = notesDir();
     if (NOTES.data) return drawNotes();
+    lockedSide();
     let st;
     try { st = await invoke('notes_status'); } catch (e){ st = {reachable:false}; }
-    if (!w.isConnected) return;
+    if (!notesOn()) return;
     if (st.unlocked && !NOTES.data){ invoke('notes_lock'); st.unlocked = false; }
     if (!st.keyFile && !st.reachable) return drawGone(msg);
     if (!st.keyFile) return drawSetup();
@@ -3274,18 +3327,18 @@ async function openNotes(){
     drawUnlock(msg, st.remembered);
   };
   function drawGone(msg){
-    body.innerHTML = `<div class="nlock">${ic('lock')}<h3>Files can’t reach ${esc(NOTES.dir)}</h3><p class="thint">Your notes live only on your H: drive, so they open when it’s connected (at work or on VPN).</p><div class="trow"><button class="btn primary" id="nRetry">Try again</button></div><p class="thint" id="nMsg"></p></div>`;
-    $w('#nRetry').onclick = () => w.render();
+    page(`<div class="nlock">${ic('lock')}<h3>Files can’t reach ${esc(NOTES.dir)}</h3><p class="thint">Your notes live only on your H: drive, so they open when it’s connected (at work or on VPN).</p><div class="trow"><button class="btn primary" id="nRetry">Try again</button></div><p class="thint" id="nMsg"></p></div>`);
+    $w('#nRetry').onclick = () => render();
     if (msg && !/^NOTREACHABLE/.test(msg)) say('#nMsg', clean(msg), true);
   }
   function drawSetup(){
-    body.innerHTML = `<div class="nlock">${ic('lock')}<h3>Set up encrypted notes</h3>
+    page(`<div class="nlock">${ic('lock')}<h3>Set up encrypted notes</h3>
       <p class="thint">Your notes and their key are stored in this folder, encrypted. They open with your password, on any PC that can reach it, and nowhere else.</p>
       <p class="thint">Folder: <b>${esc(NOTES.dir)}</b></p>
       <label class="tfield"><span>Password (at least 8 characters)</span><input type="password" id="nPw" autocomplete="new-password"></label>
       <label class="tfield"><span>Type it again</span><input type="password" id="nPw2" autocomplete="new-password"></label>
       <label class="ncheck"><input type="checkbox" id="nRem" checked>Remember on this PC (protected by your Windows login)</label>
-      <div class="trow"><button class="btn primary" id="nGo">Create</button><span class="thint" id="nMsg"></span></div></div>`;
+      <div class="trow"><button class="btn primary" id="nGo">Create</button><span class="thint" id="nMsg"></span></div></div>`);
     $w('#nPw').focus();
     const go = async () => {
             const a = $w('#nPw').value, b = $w('#nPw2').value;
@@ -3299,18 +3352,18 @@ async function openNotes(){
     $w('#nPw2').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
   }
   function drawCode(code){
-    body.innerHTML = `<div class="nlock">${ic('shield')}<h3>Write down your recovery code</h3>
+    page(`<div class="nlock">${ic('shield')}<h3>Write down your recovery code</h3>
       <p class="thint">If you forget your password, this code opens your notes. It’s shown only now. Keep it on paper, away from this PC. It only works together with the files in ${esc(NOTES.dir)}.</p>
       <div class="ncode">${esc(code)}</div>
-      <div class="trow"><button class="btn" id="nCopyCode">${ic('copy')}Copy</button><button class="btn primary" id="nDone">I’ve written it down</button></div></div>`;
+      <div class="trow"><button class="btn" id="nCopyCode">${ic('copy')}Copy</button><button class="btn primary" id="nDone">I’ve written it down</button></div></div>`);
     $w('#nCopyCode').onclick = () => notesCopy(code, true, 'Recovery code copied');
     $w('#nDone').onclick = () => opened({notes:'{"notes":[]}', needsPassword:false});
   }
   function drawUnlock(msg, remembered){
-    body.innerHTML = `<div class="nlock">${ic('lock')}<h3>Your notes are locked</h3><p class="thint">${remembered ? 'Your password is remembered on this PC: click Unlock, no need to type it.' : `Key found in ${esc(NOTES.dir)}.`}</p>
+    page(`<div class="nlock">${ic('lock')}<h3>Your notes are locked</h3><p class="thint">${remembered ? 'Your password is remembered on this PC: click Unlock, no need to type it.' : `Key found in ${esc(NOTES.dir)}.`}</p>
       <label class="tfield"><span id="nLbl">Password</span><input type="password" id="nPw" autocomplete="current-password"></label>
       <label class="ncheck"><input type="checkbox" id="nRem" ${remembered ? '' : 'checked'}>Remember on this PC</label>
-      <div class="trow"><button class="btn primary" id="nGo">Unlock</button><button class="btn sm" id="nRec">Use recovery code</button><span class="thint" id="nMsg"></span></div></div>`;
+      <div class="trow"><button class="btn primary" id="nGo">Unlock</button><button class="btn sm" id="nRec">Use recovery code</button><span class="thint" id="nMsg"></span></div></div>`);
     let rec = false;
     if (msg && !/locked themselves|^Locked\.$/.test(msg)) say('#nMsg', clean(msg), !/^PASSWORD/.test(msg)); else if (msg) say('#nMsg', msg);
     $w('#nPw').focus();
@@ -3325,11 +3378,11 @@ async function openNotes(){
     $w('#nPw').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
   }
   function drawNewPassword(){
-    body.innerHTML = `<div class="nlock">${ic('lock')}<h3>Choose a new password</h3><p class="thint">The new password works on every PC. Your recovery code keeps working.</p>
+    page(`<div class="nlock">${ic('lock')}<h3>Choose a new password</h3><p class="thint">The new password works on every PC. Your recovery code keeps working.</p>
       <label class="tfield"><span>New password</span><input type="password" id="nPw" autocomplete="new-password"></label>
       <label class="tfield"><span>Type it again</span><input type="password" id="nPw2" autocomplete="new-password"></label>
       <label class="ncheck"><input type="checkbox" id="nRem" checked>Remember on this PC</label>
-      <div class="trow"><button class="btn primary" id="nGo">Save password</button><span class="thint" id="nMsg"></span></div></div>`;
+      <div class="trow"><button class="btn primary" id="nGo">Save password</button><span class="thint" id="nMsg"></span></div></div>`);
     $w('#nPw').focus();
     $w('#nGo').onclick = async () => {
       const a = $w('#nPw').value, b = $w('#nPw2').value;
@@ -3349,18 +3402,20 @@ async function openNotes(){
   }
   const sorted = () => NOTES.data.notes.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0));
   function drawNotes(){
+    keep();
     const list = sorted().filter(n => !query || (n.title + '\n' + (n.secret ? '' : n.body)).toLowerCase().includes(query));
     if (!cur || !NOTES.data.notes.some(n => n.id === cur)) cur = (list[0] || {}).id || null;
     const n = NOTES.data.notes.find(x => x.id === cur);
     const lines = n ? n.body.split('\n') : [];
     const whole = n && n.mode === 'text';
     const show = n && (!n.secret || shown.has(n.id));
-    body.innerHTML = `
+    side.innerHTML = `<nav class="side-scroll"><div class="sgroup"><div class="slabel">Notes${query ? ' matching “' + esc(T().q.trim()) + '”' : ''}</div>
+        ${list.map(x => `<button class="sitem${x.id === cur ? ' active' : ''}" data-n="${x.id}"><span class="tw none"></span>${ic(x.secret ? 'eye' : x.mode === 'text' ? 'doc' : 'note')}<span class="lb">${esc(x.title || 'Untitled')}</span></button>`).join('') || `<p class="thint" style="padding:4px 8px">${query ? 'No notes match. Clear the search box above.' : 'No notes yet.'}</p>`}</div></nav>
+      <div class="side-foot"><button class="btn sm primary" id="nNew">${ic('plus')}New note</button><button class="sitem" id="nBack"><span class="tw none"></span>${ic('back')}<span class="lb">Back to folders</span></button></div>`;
+    $w('#nBack').onclick = notesLeave;
+    body.innerHTML = `<div class="npage">
       <div class="trow nbar"><span class="nok">${ic('lock')}Unlocked</span><span class="thint" id="nSaved">Encrypted in ${esc(NOTES.dir)}</span>
         <span style="margin-left:auto"></span><button class="btn sm" id="nMore">Options</button><button class="btn sm" id="nLock">${ic('lock')}Lock</button></div>
-      <div class="nmain">
-        <div class="nside"><input id="nFind" placeholder="Search notes" value="${esc(query)}" spellcheck="false"><div class="nlist">${list.map(x => `<button class="nitem${x.id === cur ? ' on' : ''}" data-n="${x.id}">${x.secret ? ic('eye') : ''}<span>${esc(x.title || 'Untitled')}</span></button>`).join('') || `<p class="thint" style="padding:8px">${query ? 'No notes match.' : 'No notes yet.'}</p>`}</div>
-          <button class="btn sm" id="nNew">${ic('plus')}New note</button></div>
         <div class="nview">${n ? `
           <div class="trow"><input id="nTitle" class="ntitle" value="${esc(n.title)}" placeholder="Title" spellcheck="false">
             <select id="nMode" title="How the note is shown and copied"><option value="lines"${whole ? '' : ' selected'}>Copy each line</option><option value="text"${whole ? ' selected' : ''}>One text</option></select>
@@ -3371,41 +3426,40 @@ async function openNotes(){
           ${editing ? `<textarea id="nBody" class="nbody" spellcheck="false" placeholder="${whole ? 'Write or paste the text. It is shown and copied as one piece.' : 'One command, path or snippet per line. Each line gets its own copy button.'}">${esc(n.body)}</textarea>`
             : `<div class="nlines">${n.secret && !show ? `<div class="nhidden">${ic('eye')}This note is secret. <button class="btn sm" id="nShow">Show</button> Copy buttons work without showing it.</div>` : ''}
               ${whole ? (n.body.trim() ? `<div class="ntext" title="Click to copy the whole text"><pre>${show ? esc(n.body) : '••••••••••'}</pre><button class="iconbtn" title="Copy the whole text">${ic('copy')}</button></div>` : '<p class="thint">Empty. Click Edit to write.</p>')
-              : lines.map((l, i) => l.trim() ? `<div class="nline" data-l="${i}"><span>${show ? esc(l) : '••••••••••'}</span><button class="iconbtn" title="Copy this line">${ic('copy')}</button></div>` : '<div class="nsp"></div>').join('') || '<p class="thint">Empty. Click Edit to write.</p>'}</div>`}` : '<p class="thint">Create a note to get started.</p>'}</div>
+              : lines.map((l, i) => l.trim() ? `<div class="nline" data-l="${i}"><span>${show ? esc(l) : '••••••••••'}</span><button class="iconbtn" title="Copy this line">${ic('copy')}</button></div>` : '<div class="nsp"></div>').join('') || '<p class="thint">Empty. Click Edit to write.</p>'}</div>`}` : '<p class="thint">Click New note at the bottom left to get started.</p>'}</div>
       </div>`;
     $w('#nLock').onclick = async () => {
       $w('#nLock').disabled = true;
       clearTimeout(NOTES.saveT);
       if (NOTES.data) await invoke('notes_save', {json:JSON.stringify(NOTES.data)}).catch(() => {});
       await invoke('notes_lock').catch(() => {});
-      NOTES.held = true; shown.clear(); editing = false;
+      NOTES.held = true; shown.clear(); editing = false; keep();
       notesLocked('Locked.'); toast('Notes locked');
     };
     $w('#nMore').onclick = e => { const r = e.target.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, [
       {label:'Change password…', icon:'lock', run:drawNewPassword},
       {label:'Forget the password on this PC', icon:'x', run:() => invoke('notes_forget').then(() => toast('Forgotten. Files asks for the password next time.'))},
-      {label:'Open the notes folder', icon:'folder', run:() => { closeModal(); go(NOTES.dir); }}]); };
-    $w('#nFind').oninput = e => { query = e.target.value.toLowerCase(); const pos = e.target.selectionStart; drawNotes(); const f = $w('#nFind'); f.focus(); f.setSelectionRange(pos, pos); };
-    const newNote = mode => { const x = {id:noteId(), title:'', body:'', secret:false, mode, updated:Date.now()}; NOTES.data.notes.push(x); cur = x.id; editing = true; query = ''; notesSave(); drawNotes(); $w('#nTitle').focus(); };
+      {label:'Open the notes folder', icon:'folder', run:() => go(NOTES.dir)}]); };
+    const newNote = mode => { const x = {id:noteId(), title:'', body:'', secret:false, mode, updated:Date.now()}; NOTES.data.notes.push(x); cur = x.id; editing = true; if (T().q){ T().q = ''; $('#search').value = ''; } notesSave(); drawNotes(); $w('#nTitle').focus(); };
     $w('#nNew').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, [{label:'New note', header:true},
       {label:'Copy each line on its own', icon:'copy', run:() => newNote('lines')},
       {label:'One text, copied as a whole', icon:'note', run:() => newNote('text')}]); };
     w.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { cur = b.dataset.n; editing = false; drawNotes(); notesTouch(); });
     if (!n) return;
     const touch = () => { n.updated = Date.now(); notesSave(); notesTouch(); };
-    $w('#nTitle').oninput = e => { n.title = e.target.value; touch(); const it = w.querySelector(`[data-n="${n.id}"] span`); if (it) it.textContent = n.title || 'Untitled'; };
+    $w('#nTitle').oninput = e => { n.title = e.target.value; touch(); const it = w.querySelector(`[data-n="${n.id}"] .lb`); if (it) it.textContent = n.title || 'Untitled'; };
     $w('#nMode').onchange = e => { n.mode = e.target.value; touch(); drawNotes(); };
     $w('#nSecret').onchange = e => { n.secret = e.target.checked; shown.delete(n.id); touch(); drawNotes(); };
     $w('#nCopyAll').onclick = () => notesCopy(n.body, n.secret, `Copied “${n.title || 'note'}”`);
-    $w('#nEdit').onclick = () => { editing = !editing; drawNotes(); if (editing) $w('#nBody').focus(); };
+    $w('#nEdit').onclick = () => { editing = !editing; keep(); drawNotes(); if (editing) $w('#nBody').focus(); };
     $w('#nDel').onclick = () => modal({title:`Delete “${n.title || 'Untitled'}”?`, body:'The note is removed from your encrypted notes. This can’t be undone.', confirm:'Delete', danger:true, run:() => {
-      NOTES.data.notes = NOTES.data.notes.filter(x => x !== n); cur = null; notesSave(true); openNotes(); }});
+      NOTES.data.notes = NOTES.data.notes.filter(x => x !== n); cur = null; keep(); notesSave(true); drawNotes(); }});
     if ($w('#nBody')) $w('#nBody').oninput = e => { n.body = e.target.value; touch(); };
     if ($w('#nShow')) $w('#nShow').onclick = () => { shown.add(n.id); drawNotes(); };
     if ($w('.ntext')) $w('.ntext').onclick = () => notesCopy(n.body, n.secret, 'Text copied');
     w.querySelectorAll('.nline').forEach(r => r.onclick = () => notesCopy(lines[+r.dataset.l].trim(), n.secret, 'Line copied'));
   }
-  w.render();
+  return render(msg);
 }
 
 /* Git window: the everyday Git commands for the repository the folder is in. */
@@ -4630,6 +4684,7 @@ function act(name, arg, el){
     case 'connect-server': editPath(); { const i = $('#pathIn'); if (i){ i.value = '\\\\'; i.setSelectionRange(2, 2); } } break;
     case 'view': T().view = S.view = arg; persist(); render(); break;
     case 'preview': S.preview = !S.preview; persist(); render(); break;
+    case 'tool': openTool(arg); break;
     case 'hidden': S.hidden = !S.hidden; S.tree.clear(); persist(); render(); toast(S.hidden ? 'Showing hidden items' : 'Hidden items are hidden'); break;
     case 'sort': if (S.sort.k === arg) S.sort.d *= -1; else S.sort = {k:arg, d:arg === 'name' || arg === 'kind' ? 1 : -1}; persist(); render(); break;
     case 'sort-menu': sortMenu(el.getBoundingClientRect()); break;
@@ -4689,6 +4744,7 @@ $('#bPreview').onclick = () => act('preview');
 $('#bIdent').onclick = identMenu;
 $('#bSplit').innerHTML = ic('columns'); $('#bSplit').onclick = splitMenu;
 $('#bTools').innerHTML = ic('wrench'); $('#bTools').onclick = toolsMenu;
+$('#bHidden').onclick = () => act('hidden');
 $('#panes').addEventListener('mousedown', e => {
   const c = e.target.closest('[data-closepane]');
   if (c){ e.preventDefault(); e.stopPropagation(); closePane(+c.dataset.closepane); return; }
@@ -4794,6 +4850,7 @@ function itemFrom(e){ const el = e.target.closest('.item'); return el && main.co
 // selection, and the browser drops dblclick when the element under the mouse changed between clicks.
 let lastClick = {key:null, t:0};
 main.addEventListener('click', e => {
+  if (T().loc === NOTES_LOC) return;
   if (suppressClick || e.target.closest('[data-act]')) return;
   const key = itemFrom(e);
   if (!key){ if (!e.target.closest('.lhead, .more')){ S.sel.clear(); S.focus = null; renderSel(); } return; }
@@ -4824,6 +4881,7 @@ main.addEventListener('click', e => {
   S.focus = key; renderSel();
 });
 main.addEventListener('contextmenu', e => {
+  if (T().loc === NOTES_LOC) return;
   e.preventDefault();
   const key = itemFrom(e);
   if (key && BY.has(key)){ if (!S.sel.has(key)){ S.sel = new Set([key]); S.anchor = key; } S.focus = key; renderSel(); itemMenu(e.clientX, e.clientY); }
@@ -4832,8 +4890,9 @@ main.addEventListener('contextmenu', e => {
 
 // Pointer drag: marquee on empty space, move/copy when dragging items
 let mq = null, pd = null, ghost = null, dropEl = null;
-main.addEventListener('mousedown', e => { if (e.button === 2) prefetchFor(e); });
+main.addEventListener('mousedown', e => { if (e.button === 2 && T().loc !== NOTES_LOC) prefetchFor(e); });
 main.addEventListener('mousedown', e => {
+  if (T().loc === NOTES_LOC) return;
   if (e.button !== 0 || e.target.closest('.lhead, button, input, .more')) return;
   const key = itemFrom(e);
   if (key){ if (S.renaming !== key && BY.has(key)) pd = {x:e.clientX, y:e.clientY, key, started:false}; return; }
@@ -4986,7 +5045,8 @@ document.addEventListener('keydown', e => {
   if (ctrl && k === 'Tab'){ e.preventDefault(); act('tab', (S.tab + (e.shiftKey ? S.tabs.length - 1 : 1)) % S.tabs.length); return; }
   if (k === 'F5'){ e.preventDefault(); S.cache.clear(); refresh({keep:true}); return; }
   if (menuOpen() && k === 'Escape'){ hideMenu(); return; }
-  if (e.target.matches('input, textarea')) return;
+  if (e.target.matches('input, textarea, select')) return;
+  if (T().loc === NOTES_LOC) return; // file shortcuts don't apply in the Notes tab
   if (ctrl && !e.shiftKey && k.toLowerCase() === 'z'){ e.preventDefault(); return undoRedo(false); }
   if (ctrl && (k.toLowerCase() === 'y' || (e.shiftKey && k.toLowerCase() === 'z'))){ e.preventDefault(); return undoRedo(true); }
   if (ctrl && e.shiftKey && k.toLowerCase() === 's'){ e.preventDefault(); return otherPane() ? closePane(1 - S.tabs[S.tab].active) : splitPane('v'); }

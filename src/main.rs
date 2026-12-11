@@ -1363,17 +1363,28 @@ async fn versions_admin(action: String, arg: Option<String>) -> Res<versions::Sc
 /// Encrypted notes on the network drive (see src/notes.rs).
 #[tauri::command]
 async fn notes_status() -> Res<notes::Status> {
-    blocking(move || Ok(notes::status(notes::DIR))).await
+    blocking(move || Ok(notes::location().map(|d| notes::status(&d)).unwrap_or_default())).await
+}
+
+/// Picks the notes folder. Works only the first time on this PC.
+#[tauri::command]
+async fn notes_set_location(dir: String) -> Res<String> {
+    blocking(move || notes::set_location(&dir)).await
+}
+
+#[tauri::command]
+fn notes_suggested() -> String {
+    notes::SUGGESTED.to_string()
 }
 
 #[tauri::command]
 async fn notes_setup(password: String, remember: bool) -> Res<String> {
-    blocking(move || notes::setup(notes::DIR, &password, remember)).await
+    blocking(move || notes::setup(&notes::dir()?, &password, remember)).await
 }
 
 #[tauri::command]
 async fn notes_unlock(password: Option<String>, recovery: Option<String>, remember: bool) -> Res<notes::Unlocked> {
-    blocking(move || notes::unlock(notes::DIR, password.as_deref(), recovery.as_deref(), remember)).await
+    blocking(move || notes::unlock(&notes::dir()?, password.as_deref(), recovery.as_deref(), remember)).await
 }
 
 #[tauri::command]
@@ -1394,7 +1405,7 @@ fn notes_lock() {
 #[tauri::command]
 async fn notes_forget() -> Res<()> {
     blocking(move || {
-        notes::forget(notes::DIR);
+        notes::forget(&notes::dir()?);
         Ok(())
     })
     .await
@@ -2120,6 +2131,8 @@ fn main() {
             robojobs_schedule,
             robojobs_run,
             pick_folder,
+            notes_set_location,
+            notes_suggested,
             startup_request,
             default_fm_status,
             default_fm_set,

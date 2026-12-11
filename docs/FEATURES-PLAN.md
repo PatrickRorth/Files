@@ -307,3 +307,6 @@ Total: roughly 40–45 hours.
   Notes open in their own tab (note list in the sidebar, note in the middle, toolbar search filters notes, file
   shortcuts and drag/marquee off there). Tested in the app over CDP: eye toggle, settings pick, notes tab setup,
   both note modes, toolbar search, typing survives F5, lock/unlock, Back to folders.
+- 2026-12-11: Notes folder is picked once per PC on first open (suggests H:\Files, Browse…), saved in
+  %LOCALAPPDATA%\Files\notes-location.txt; Rust refuses a second pick. Tested: bad parent rejected, setup in
+  the picked folder, notes.key + notes.vault created there, changing it again refused.

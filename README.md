@@ -144,11 +144,12 @@ empty list) says what Files asked the server and what it answered, including the
 ## Encrypted notes
 
 Tools → Notes (or Ctrl+K, "Notes") opens Notes in a tab of its own: the note list fills the left side, the open
-note the middle, and the search box searches your notes. **Back to folders** (bottom left) returns. Notes are stored only on the `H:` network drive, in `H:\Files`:
+note the middle, and the search box searches your notes. **Back to folders** (bottom left) returns. The first time Notes opens on a PC, you pick the folder they live in (suggested: `H:\Files`, a network drive).
+That choice is saved on the PC and can't be changed in Files afterwards. The folder holds
 `notes.vault` (the notes, AES-256-GCM) and `notes.key` (the key, wrapped by your password through Argon2id).
-The folder is fixed and can't be changed. Nothing readable is written to the PC.
+Nothing readable is written to the PC.
 
-- **New PC:** connect `H:`, open Notes, type your password. Your notes are there.
+- **New PC:** connect `H:`, open Notes, pick the same folder, type your password. Your notes are there.
 - **Lost PC or no `H:`:** the notes don't open. The PC never had the key file.
 - **Another Windows user on your PC:** can't read them. "Remember on this PC" is protected by your Windows login
   (DPAPI), and it's useless without `notes.key` on `H:`.

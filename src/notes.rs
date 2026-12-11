@@ -1,5 +1,6 @@
-//! Encrypted notes, stored on a network drive (H:\Files by default) so they follow you to a new PC and can't
-//! be opened from a PC that has lost its access to that drive.
+//! Encrypted notes, stored in a folder you pick the first time (a network drive like H:\Files) so they follow
+//! you to a new PC and can't be opened from a PC that has lost its access to that folder. The choice is saved
+//! in %LOCALAPPDATA%\Files\notes-location.txt and can't be changed from Files afterwards.
 //!
 //! Two files live in the notes folder:
 //! - `notes.key`: a random 32-byte secret, the Argon2id settings, and the notes key (DEK) wrapped twice: once
@@ -23,8 +24,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 type Key = Zeroizing<[u8; 32]>;
 
-/// The notes folder. Fixed on purpose: the notes only open where this network drive is mapped.
-pub const DIR: &str = r"H:\Files";
+/// Suggested the first time Notes opens.
+pub const SUGGESTED: &str = r"H:\Files";
 const KEY_FILE: &str = "notes.key";
 const VAULT_FILE: &str = "notes.vault";
 const VAULT_AAD: &[u8] = b"files-notes-vault-v1";
@@ -75,9 +76,11 @@ struct Session {
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
+    /// The notes folder picked on this PC, empty until one is picked.
+    pub dir: String,
     /// The notes folder can be reached (the network drive is connected).
     pub reachable: bool,
     pub key_file: bool,
@@ -201,7 +204,7 @@ pub fn status(dir: &str) -> Status {
     };
     // The folder itself may not exist yet (first setup): the drive being there is enough.
     let reachable = d.is_dir() || d.parent().is_some_and(|p| p.is_dir());
-    Status { reachable, key_file, vault: d.join(VAULT_FILE).is_file(), remembered: remembered_key(d).is_some(), unlocked }
+    Status { dir: dir.to_string(), reachable, key_file, vault: d.join(VAULT_FILE).is_file(), remembered: remembered_key(d).is_some(), unlocked }
 }
 
 fn expire(s: &mut Option<Session>) {
@@ -350,6 +353,46 @@ pub fn change_password(password: &str, remember: bool) -> Result<(), String> {
 }
 
 /* ---------- Remember on this PC (DPAPI, this Windows user only) ---------- */
+
+fn location_path() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|d| d.join("Files").join("notes-location.txt"))
+}
+
+/// The notes folder picked on this PC, if one has been picked.
+pub fn location() -> Option<String> {
+    let s = std::fs::read_to_string(location_path()?).ok()?;
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+/// Saves where the notes live. Only once: after that the folder is fixed on this PC.
+pub fn set_location(dir: &str) -> Result<String, String> {
+    if location().is_some() {
+        return Err("The notes folder is already chosen on this PC.".into());
+    }
+    let dir = dir.trim().trim_end_matches(['\\', '/']);
+    let d = Path::new(dir);
+    if !d.is_absolute() || dir.len() < 3 {
+        return Err("Pick a full folder path, like H:\\Files.".into());
+    }
+    if !d.is_dir() {
+        if !d.parent().is_some_and(|p| p.is_dir()) {
+            return Err(format!("Files can't reach {}.", d.parent().map(|p| p.display().to_string()).unwrap_or_default()));
+        }
+        std::fs::create_dir(d).map_err(|e| format!("Couldn't create {dir}: {e}"))?;
+    }
+    let p = location_path().ok_or("No local app data folder.")?;
+    if let Some(parent) = p.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&p, dir).map_err(|e| e.to_string())?;
+    Ok(dir.to_string())
+}
+
+/// The picked folder, or an error the UI turns into the "pick a folder" screen.
+pub fn dir() -> Result<String, String> {
+    location().ok_or_else(|| "NOLOCATION: Pick where to keep your notes first.".to_string())
+}
 
 fn remember_path() -> Option<PathBuf> {
     dirs::data_local_dir().map(|d| d.join("Files").join("notes-remember.bin"))

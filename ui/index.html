@@ -3249,7 +3249,6 @@ async function openVersions(ctx){
 
 /* Encrypted notes (src/notes.rs): key file and notes on the network drive, nothing readable on this PC. */
 const NOTES = {data:null, dir:'', saveT:0, touchAt:0, win:null, poll:0, held:false}; // held: locked with the Lock button, stays locked until you unlock
-const notesDir = () => 'H:\\Files'; // fixed in Rust too (notes::DIR)
 const noteId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 function notesLocked(msg){
   NOTES.data = null; clearTimeout(NOTES.saveT);
@@ -3265,7 +3264,7 @@ function notesSave(now){
   const run = () => {
     if (!NOTES.data) return;
     const st = document.getElementById('nSaved');
-    invoke('notes_save', {json:JSON.stringify(NOTES.data)}).then(() => { NOTES.touchAt = Date.now(); if (st) st.textContent = `Saved, encrypted, to ${notesDir()}`; })
+    invoke('notes_save', {json:JSON.stringify(NOTES.data)}).then(() => { NOTES.touchAt = Date.now(); if (st) st.textContent = `Saved, encrypted, to ${NOTES.dir}`; })
       .catch(e => { const m = String(e); if (/^(LOCKED|NOTREACHABLE)/.test(m)) notesLocked(m); else if (st){ st.textContent = m; st.style.color = 'var(--danger)'; } });
   };
   if (now) run(); else NOTES.saveT = setTimeout(run, 600);
@@ -3308,14 +3307,15 @@ async function notesDraw(msg){
     $w('#nBack').onclick = notesLeave;
   };
   const say = (sel, m, bad) => { const e = $w(sel); if (e){ e.textContent = m || ''; e.style.color = bad ? 'var(--danger)' : ''; } };
-  const clean = m => String(m).replace(/^(PASSWORD|LOCKED|NOTREACHABLE):\s*/, '');
+  const clean = m => String(m).replace(/^(PASSWORD|LOCKED|NOTREACHABLE|NOLOCATION):\s*/, '');
   const render = async msg => {
-    NOTES.dir = notesDir();
     if (NOTES.data) return drawNotes();
     lockedSide();
     let st;
-    try { st = await invoke('notes_status'); } catch (e){ st = {reachable:false}; }
+    try { st = await invoke('notes_status'); } catch (e){ st = {reachable:false, dir:NOTES.dir || '?'}; }
     if (!notesOn()) return;
+    if (!st.dir) return drawPick();
+    NOTES.dir = st.dir;
     if (st.unlocked && !NOTES.data){ invoke('notes_lock'); st.unlocked = false; }
     if (!st.keyFile && !st.reachable) return drawGone(msg);
     if (!st.keyFile) return drawSetup();
@@ -3325,8 +3325,26 @@ async function notesDraw(msg){
     }
     drawUnlock(msg, st.remembered);
   };
+  // First time on this PC: pick where the notes live. Saved on this PC and not changeable afterwards.
+  async function drawPick(){
+    const sug = await invoke('notes_suggested').catch(() => 'H:\\Files');
+    page(`<div class="nlock">${ic('folder')}<h3>Where should your notes live?</h3>
+      <p class="thint">Pick a folder on a network drive (like H:) to get your notes on any PC that can reach it, and nowhere else. Already have notes? Pick the folder they’re in.</p>
+      <p class="thint"><b>You choose this only once on this PC.</b> It can’t be changed in Files afterwards.</p>
+      <label class="tfield"><span>Folder</span><div class="trow"><input id="nDir" value="${esc(sug)}" spellcheck="false" style="flex:1"><button class="btn sm" id="nBrowse">${ic('folder')}Browse…</button></div></label>
+      <div class="trow"><button class="btn primary" id="nUse">Use this folder</button><span class="thint" id="nMsg"></span></div></div>`);
+    $w('#nBrowse').onclick = async () => { try { const d = await invoke('pick_folder', {start:$w('#nDir').value || null, title:'Where should your notes live?'}); if (d) $w('#nDir').value = d; } catch (e){ say('#nMsg', String(e), true); } };
+    const use = async () => {
+      const d = $w('#nDir').value.trim(); if (!d) return;
+      $w('#nUse').disabled = true; say('#nMsg', 'Checking…');
+      try { NOTES.dir = await invoke('notes_set_location', {dir:d}); render(); }
+      catch (e){ $w('#nUse').disabled = false; say('#nMsg', clean(e), true); }
+    };
+    $w('#nUse').onclick = use;
+    $w('#nDir').addEventListener('keydown', e => { if (e.key === 'Enter') use(); });
+  }
   function drawGone(msg){
-    page(`<div class="nlock">${ic('lock')}<h3>Files can’t reach ${esc(NOTES.dir)}</h3><p class="thint">Your notes live only on your H: drive, so they open when it’s connected (at work or on VPN).</p><div class="trow"><button class="btn primary" id="nRetry">Try again</button></div><p class="thint" id="nMsg"></p></div>`);
+    page(`<div class="nlock">${ic('lock')}<h3>Files can’t reach ${esc(NOTES.dir)}</h3><p class="thint">Your notes live only in that folder, so they open when it can be reached (for a network drive: at work or on VPN).</p><div class="trow"><button class="btn primary" id="nRetry">Try again</button></div><p class="thint" id="nMsg"></p></div>`);
     $w('#nRetry').onclick = () => render();
     if (msg && !/^NOTREACHABLE/.test(msg)) say('#nMsg', clean(msg), true);
   }

@@ -990,8 +990,12 @@ const ARCH_RE = /\.(zip|7z|rar|tar|gz|tgz|bz2|tbz2|xz|txz|cab|iso|zst)$/i;
 // The same goes for 7z, tar and tar.gz.
 const ARC = '\\.(?:zip|7z|tar|tgz|tar\\.gz)';
 const isArcName = n => new RegExp(ARC + '$', 'i').test(n || '');
-const inZip = p => new RegExp(ARC + '\\\\', 'i').test(p || '');
-const zipLoc = p => new RegExp(ARC + '(\\\\|$)', 'i').test(p || '');
+// Real folders that happen to be named like an archive (“backup.7z”); learned from listings and lookups.
+const ARC_DIRS = new Set();
+const realArcDir = p => ARC_DIRS.has(lc(zipFileOf(p)));
+const inZip = p => new RegExp(ARC + '\\\\', 'i').test(p || '') && !realArcDir(p);
+const zipLoc = p => new RegExp(ARC + '(\\\\|$)', 'i').test(p || '') && !realArcDir(p);
+function noteArcDirs(list){ for (const e of list || []) if (e.dir && isArcName(e.name) && !inZip(e.path)) ARC_DIRS.add(lc(e.path)); }
 const zipFileOf = p => ((p || '').match(new RegExp('^(.*?' + ARC + ')(\\\\|$)', 'i')) || [])[1] || '';
 const archStem = n => n.replace(/\.(tar\.(gz|bz2|xz|zst)|tgz|tbz2|txz|zip|7z|rar|tar|gz|bz2|xz|cab|iso|zst)$/i, '') || n;
 function zipBlock(p){
@@ -1237,7 +1241,11 @@ async function listLoc(loc, q, ident){
   else if (loc.startsWith('::tag:')){ const tg = loc.slice(6); raw = await invoke('stat_many', A({paths:Object.keys(S.tags).filter(p => S.tags[p].includes(tg))})); }
   else if (loc === TRASH) raw = (await invoke('trash_list')).map(x => ({name:x.name, path:join(x.original, x.name), key:'trash:' + x.id, trashId:x.id, original:x.original, dir:false, size:0, modified:x.deleted}));
   else if (q) raw = await invoke('search', A({root:loc, query:q, showHidden:S.hidden}));
-  else { raw = await invoke('list_dir', A({path:loc})); if (ident === undefined) S.cache.set(lc(loc), raw); }
+  else {
+    // A location named like an archive may be a real folder; find out once, so pasting and opening work there.
+    if (zipLoc(loc) && !ARC_DIRS.has(lc(zipFileOf(loc)))){ try { const [st] = await invoke('stat_many', A({paths:[zipFileOf(loc)]})); if (st && st.dir) ARC_DIRS.add(lc(zipFileOf(loc))); } catch {} }
+    raw = await invoke('list_dir', A({path:loc})); noteArcDirs(raw); if (ident === undefined) S.cache.set(lc(loc), raw);
+  }
   if (q && !isPath(loc)){ const terms = q.toLowerCase().split(/\s+/); raw = raw.filter(e => terms.every(w => e.name.toLowerCase().includes(w))); }
   return raw;
 }
@@ -1901,7 +1909,10 @@ function openEntry(e){
   if (!e) return;
   if (e.trashId) return;
   if (e.dir) return go(e.path);
-  if (isArcName(e.name) && !inZip(e.path)) return go(e.path);
+  if (/\.zip$/i.test(e.name) && !inZip(e.path)) return go(e.path);
+  // 7z and tar: open like a folder if Files can read it, otherwise (password-protected, damaged) in its own app.
+  if (isArcName(e.name) && !inZip(e.path)) return invoke('list_dir', {path:e.path}).then(() => go(e.path))
+    .catch(() => { toast(`Files can’t look inside “${e.name}” (password-protected or damaged), so it opens in its own app.`, true); return invoke('open_path', {path:e.path, trustCloud:SET.trustCloud}); }).catch(err);
   if (inZip(e.path)) return invoke('zip_temp', {path:e.path}).then(p => invoke('open_path', {path:p, trustCloud:SET.trustCloud})).catch(err);
   if (curId()) return invoke('open_copy', {path:e.path}).then(() => toast('Opened a read-only copy. To change the file, save it somewhere else and copy it back.')).catch(err);
   // A shortcut to a folder opens the folder here, like Explorer does.
@@ -4768,10 +4779,13 @@ function commands(){
 function allCommands(){
   const out = commands().map(c => ({...c, group:'Commands'}));
   const sortBy = [['name', 'Name'], ['modified', 'Date modified'], ['size', 'Size'], ['kind', 'Type']];
-  sortBy.forEach(([k, l]) => out.push({group:'Commands', label:`Sort by ${l.toLowerCase()}`, icon:'sort', run:() => act('sort', k)}));
-  if (T().loc !== NOTES_LOC) out.push({group:'Commands', label:'Split view: side by side', icon:'columns', run:() => splitPane('v')}, {group:'Commands', label:'Split view: top and bottom', icon:'list', run:() => splitPane('h')});
-  out.push({group:'Commands', label:'Refresh', icon:'refresh', kbd:'F5', run:() => act('refresh')}, {group:'Commands', label:'Type a path', icon:'open', kbd:'Ctrl+L', run:editPath},
-    {group:'Commands', label:'Search inside files', icon:'doc', kbd:'Ctrl+Shift+F', run:() => grepToggle(true)});
+  // In the notes tab only the commands that make sense there.
+  if (T().loc !== NOTES_LOC){
+    sortBy.forEach(([k, l]) => out.push({group:'Commands', label:`Sort by ${l.toLowerCase()}`, icon:'sort', run:() => act('sort', k)}));
+    out.push({group:'Commands', label:'Split view: side by side', icon:'columns', run:() => splitPane('v')}, {group:'Commands', label:'Split view: top and bottom', icon:'list', run:() => splitPane('h')},
+      {group:'Commands', label:'Refresh', icon:'refresh', kbd:'F5', run:() => act('refresh')}, {group:'Commands', label:'Type a path', icon:'open', kbd:'Ctrl+L', run:editPath},
+      {group:'Commands', label:'Search inside files', icon:'doc', kbd:'Ctrl+Shift+F', run:() => grepToggle(true)});
+  }
   const strip = h => String(h).replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').trim();
   for (const sec of settingsSections()){
     if (sec.id === 'keys') continue;

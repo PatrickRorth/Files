@@ -233,6 +233,15 @@ fn tar_name<R: Read>(e: &tar::Entry<R>) -> Option<String> {
     clean(&decode_name(&raw))
 }
 
+/// Stands in for an entry that can't be opened: reading it gives the reason.
+struct Unreadable(String);
+
+impl Read for Unreadable {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other(self.0.clone()))
+    }
+}
+
 /// Streams the files inside an archive whose names `want` accepts, in the archive's own order. `each` gets the
 /// entry and its contents; returning Ok(false) stops.
 pub fn for_each_file(path: &Path, want: &dyn Fn(&str) -> bool, each: &mut dyn FnMut(&Item, &mut dyn Read) -> Result<bool, String>) -> Result<(), String> {
@@ -245,8 +254,12 @@ pub fn for_each_file(path: &Path, want: &dyn Fn(&str) -> bool, each: &mut dyn Fn
                     continue;
                 }
                 let Some(i) = it.index else { continue };
-                let mut f = z.by_index(i).map_err(|e| e.to_string())?;
-                if !each(&it, &mut f)? {
+                // An entry that can't be read (encrypted, unknown method) fails on its own, not the whole archive.
+                let go_on = match z.by_index(i) {
+                    Ok(mut f) => each(&it, &mut f)?,
+                    Err(e) => each(&it, &mut Unreadable(e.to_string()))?,
+                };
+                if !go_on {
                     break;
                 }
             }
@@ -496,12 +509,26 @@ mod tests {
         std::fs::write(d.join("src/Mappe æøå/sub/b.txt"), b"bbb").unwrap();
         std::fs::write(d.join("src/top.txt"), vec![b'x'; 100_000]).unwrap();
         let p = d.join("x.7z");
-        let ok = std::process::Command::new(sz).current_dir(d.join("src")).args(["a", "-bso0", "-bsp0"]).arg(&p).arg("*").status().unwrap().success();
+        let ok = std::process::Command::new(&sz).current_dir(d.join("src")).args(["a", "-bso0", "-bsp0"]).arg(&p).arg("*").status().unwrap().success();
         assert!(ok);
         let top: Vec<String> = list(&p, "").unwrap().into_iter().map(|i| i.name).collect();
         assert!(top.contains(&"Mappe æøå".to_string()) && top.contains(&"top.txt".to_string()), "{top:?}");
         assert_eq!(read_head(&p, "Mappe æøå/sub/b.txt", 10).unwrap(), b"bbb");
         assert_eq!(std::fs::read(to_temp(&p, "top.txt").unwrap()).unwrap().len(), 100_000);
+        // A ZIP with one password-protected file: the other files still come out.
+        let z = d.join("mixed.zip");
+        let src = d.join("src");
+        assert!(std::process::Command::new(&sz).current_dir(&src).args(["a", "-tzip", "-pX", "-bso0", "-bsp0"]).arg(&z).arg("top.txt").status().unwrap().success());
+        assert!(std::process::Command::new(&sz).current_dir(&src).args(["a", "-tzip", "-bso0", "-bsp0"]).arg(&z).arg("Mappe æøå").status().unwrap().success());
+        let mut got = vec![];
+        for_each_file(&z, &|_| true, &mut |it, r| {
+            let mut buf = vec![];
+            got.push((it.name.clone(), r.read_to_end(&mut buf).is_ok()));
+            Ok(true)
+        })
+        .unwrap();
+        got.sort();
+        assert_eq!(got, vec![("Mappe æøå/a.txt".to_string(), true), ("Mappe æøå/sub/b.txt".to_string(), true), ("top.txt".to_string(), false)]);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

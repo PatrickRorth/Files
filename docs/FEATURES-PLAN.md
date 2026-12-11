@@ -348,4 +348,11 @@ Log:
   checked"; undo history undid that copy, then 5 steps at once (3 new folders + renames); the long path checker
   found 4 long paths, a trailing dot and nul.txt, and 4 more with a 200-character destination; Enter opened x.7z
   and z.tgz as folders, a file copied out of the 7z arrived intact.
+- 2026-12-11: Review fixes. A ZIP entry that can't be read (password) fails on its own instead of stopping the
+  extract (Rust test with a mixed ZIP made by 7-Zip). Real folders named like archives ("x.tar") are learned from
+  listings and work as folders (tested: opened, pasted into). A 7z Files can't read (password-protected,
+  damaged) opens in its own app with a short note. Ctrl+Shift+P in the notes tab leaves out file commands.
+  Tested a move to \\localhost\C$ with Check copies on: copied, read back (verified 1), original removed.
+  Not tested: a real NoDrives policy (none set on this PC; FILES_TEST_NODRIVES stood in) and a real mapped drive's
+  "(H:) share (server)" name.
 

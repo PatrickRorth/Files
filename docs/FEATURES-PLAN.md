@@ -317,3 +317,5 @@ Total: roughly 40–45 hours.
 - 2026-12-11: Done on a secret note masks it at once (it stayed visible until you left the note). Tests use
   FILES_TEST_NOTES_DIR so they never touch the saved notes folder. Tested: masked after Done, Show with password,
   masked again after Edit → Done.
+- 2026-12-11: Sidebar: the home folder shows as "Home"; folder rows have no expand arrows any more (a click opens
+  the folder). Section headers (Network, Library, Tags) still fold.

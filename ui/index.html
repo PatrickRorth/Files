@@ -157,7 +157,7 @@ input,textarea{font:inherit;color:inherit;user-select:text}
 .sitem .tw{width:16px;height:18px;display:grid;place-items:center;border-radius:4px;color:var(--fg3);flex:none;margin-right:-4px;transition:transform .12s ease}
 .sitem .tw:hover{background:var(--line2);color:var(--fg)}
 .sitem .tw.open{transform:rotate(90deg)}
-.sitem .tw.none{visibility:hidden}
+.sitem .tw.none{display:none}
 .sitem .tw .ic{width:11px;height:11px}
 .tload{font-size:11.5px;color:var(--fg3);padding:4px 0}
 .sitem .mini{width:34px;height:4px;border-radius:2px;background:var(--line2);overflow:hidden;flex:none}
@@ -1201,7 +1201,7 @@ function pageGlyph(e, k){
 }
 
 /* ---------- Loading ---------- */
-async function loadPlaces(){ try { S.places = await invoke('places'); } catch { S.places = []; } }
+async function loadPlaces(){ try { S.places = (await invoke('places')).map(p => p.id === 'home' ? {...p, name:'Home'} : p); } catch { S.places = []; } }
 async function loadDrives(){ try { S.drives = await invoke('drives'); } catch { S.drives = []; } }
 // What a location contains. `ident` overrides the active pane's identity (used for the other pane).
 async function listLoc(loc, q, ident){
@@ -1440,21 +1440,10 @@ function renderSide(){
   if (T().loc === NOTES_LOC) return;
   const loc = T().q ? null : T().loc;
   const active = l => loc && (l === loc || (isPath(l) && isPath(loc) && samePath(l, loc)));
-  // One sidebar row. Folders get a chevron that expands their subfolders, like Explorer's navigation pane.
+  // One sidebar row. No expand arrows: a click opens the folder.
   const row = (l, label, icon, o = {}) => {
     const depth = o.depth || 0;
-    let tw = '<span class="tw none"></span>';
-    if (o.tree){
-      const kids = S.tree.get(lc(l)), open = S.expanded.has(lc(l));
-      tw = `<span class="tw${open ? ' open' : ''}${kids && !kids.length ? ' none' : ''}" data-tree="${esc(l)}" title="${open ? 'Collapse' : 'Show subfolders'}">${ic('fwd')}</span>`;
-    }
-    return `<button class="sitem${active(l) ? ' active' : ''}" style="padding-left:${4 + depth * 14}px" data-loc="${esc(l)}"${o.drop === false ? '' : ` data-drop="${esc(l)}"`} title="${esc(isPath(l) ? l : label)}">${tw}${icon}<span class="lb">${esc(label)}</span>${o.extra || ''}</button>` + (o.tree ? branch(l, depth) : '');
-  };
-  const branch = (p, depth) => {
-    if (!S.expanded.has(lc(p))) return '';
-    const kids = S.tree.get(lc(p));
-    if (!kids){ loadTree(p); return `<div class="tload" style="padding-left:${4 + (depth + 1) * 14 + 22}px">Loading…</div>`; }
-    return kids.slice(0, 500).map(e => row(e.path, e.name, ic('folder'), {depth:depth + 1, tree:true})).join('');
+    return `<button class="sitem${active(l) ? ' active' : ''}" style="padding-left:${8 + depth * 14}px" data-loc="${esc(l)}"${o.drop === false ? '' : ` data-drop="${esc(l)}"`} title="${esc(isPath(l) ? l : label)}">${icon}<span class="lb">${esc(label)}</span>${o.extra || ''}</button>`;
   };
   const pins = S.pins.filter(p => !S.places.some(pl => samePath(pl.path, p)));
   const drives = S.drives.map(d => {
@@ -1476,7 +1465,7 @@ function renderSide(){
       </div>
       <div class="sgroup"><div class="slabel">This PC</div>${row(PC, 'This PC', ic('pc'), {drop:false})}${drives}</div>
       ${group('network', 'Network', () => S.servers.map(x => row(x, x.slice(2), ic('pc'))).join('') +
-        `<button class="sitem" data-act="connect-server" style="padding-left:4px" title="Type \\\\server to see its shares"><span class="tw none"></span>${ic('plus')}<span class="lb">Connect to a server…</span></button>`)}
+        `<button class="sitem" data-act="connect-server" style="padding-left:8px" title="Type \\\\server to see its shares"><span class="tw none"></span>${ic('plus')}<span class="lb">Connect to a server…</span></button>`)}
       ${SET.showLibrary ? group('library', 'Library', () =>
         row(RECENT, 'Recent folders', ic('clock'), {drop:false}) +
         row(STARRED, 'Starred', ic('star'), {extra:starCount ? `<span class="cnt">${starCount}</span>` : ''}) +

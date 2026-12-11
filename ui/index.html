@@ -835,6 +835,8 @@ const PC = '::pc', STARRED = '::starred', RECENT = '::recent', TRASH = '::trash'
 const isPath = l => typeof l === 'string' && !l.startsWith('::');
 const KB = 1024, MB = KB * 1024, GB = MB * 1024, DAY = 864e5;
 
+let APP_VERSION = '';
+window.__TAURI__.app.getVersion().then(v => APP_VERSION = v).catch(() => {});
 const ICONS = {
   back:'<path d="M15 18l-6-6 6-6"/>', fwd:'<path d="M9 18l6-6-6-6"/>', up:'<path d="M12 19V5M5 12l7-7 7 7"/>', down:'<path d="M12 5v14M5 12l7 7 7-7"/>',
   search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
@@ -2554,7 +2556,7 @@ function settingsSections(){
       ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copy, cut, paste'], ['Ctrl+D', 'Duplicate'], ['F2', 'Rename'], ['Ctrl+Shift+N', 'New folder'],
       ['Del / Shift+Del', 'Recycle Bin / delete permanently'], ['Ctrl+H', 'Show or hide hidden items'], ['Ctrl+1 / 2 / 3', 'Icons / details / columns'],
       ['S, 1–6', 'Star, toggle a tag'], ['F5', 'Refresh'], ['Ctrl+,', 'Settings']]},
-    {id:'about', label:'About', icon:'doc', desc:'Files 0.2.0, a file explorer for Windows built with Rust and Tauri.', rows:[
+    {id:'about', label:'About', icon:'doc', desc:`Files ${APP_VERSION}, a file explorer for Windows built with Rust and Tauri.`, rows:[
       r('Where settings are kept', 'In this PC’s app storage. Saved identities are kept in Windows Credential Manager.', '', 'storage location'),
     ]},
   ];

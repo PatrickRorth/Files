@@ -19,11 +19,13 @@ cargo build --release
 Build the installer (needs `cargo install tauri-cli`):
 
 ```powershell
-cargo tauri build
+.\scripts\build-installer.ps1
 ```
 
-It ends up in `target/release/bundle/nsis/Files_<version>_x64-setup.exe` (about 3 MB). Copy it to the other PC and
-run it. It installs for the current user without admin rights, under `%LOCALAPPDATA%\Files`, with a Start menu
+Every run raises the build number (the last part of the version: 0.2.1 → 0.2.2), writes it to `Cargo.toml` and
+`tauri.conf.json`, builds, and puts `Files_x64_EN_<version>.exe` (about 3.5 MB) on the Desktop, removing older ones.
+`-Minor` or `-Major` raises those parts too. Settings → About shows the installed version. Copy the installer to
+the other PC and run it. It installs for the current user without admin rights, under `%LOCALAPPDATA%\Files`, with a Start menu
 shortcut, and can be removed from Settings → Apps. Windows 10 and 11 already have the WebView2 runtime Files needs.
 Settings, saved identities and Robocopy jobs stay on each PC.
 

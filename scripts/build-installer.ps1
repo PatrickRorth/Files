@@ -24,7 +24,8 @@ $c = [IO.File]::ReadAllText($cargo)
 [IO.File]::WriteAllText($cargo, ([regex]'(?m)^version = "\d+\.\d+\.\d+"').Replace($c, "version = `"$new`"", 1), $utf8)
 Write-Host "Version $old -> $new"
 
-Get-Process files -ErrorAction SilentlyContinue | Stop-Process -Force
+# Only the dev build (it locks target\release\files.exe); an installed Files keeps running.
+Get-Process files -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $root 'target\release\files.exe') } | Stop-Process -Force
 $ErrorActionPreference = 'Continue'  # cargo prints progress on stderr
 cargo tauri build 2>&1 | Out-Host
 $ErrorActionPreference = 'Stop'

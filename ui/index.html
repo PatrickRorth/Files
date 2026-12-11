@@ -3481,7 +3481,9 @@ async function notesDraw(msg){
     // A secret note opens for editing only after the password, so Secret can't be switched off without it.
     $w('#nEdit').onclick = () => {
       if (!editing && n.secret && !shown.has(n.id)){ NUI.ask = {id:n.id, what:'edit'}; drawNotes(); $w('#nAskPw').focus(); return; }
-      editing = !editing; keep(); drawNotes(); if (editing) $w('#nBody').focus();
+      editing = !editing;
+      if (!editing && n.secret) shown.delete(n.id); // Done on a secret note masks it right away
+      keep(); drawNotes(); if (editing) $w('#nBody').focus();
     };
     $w('#nDel').onclick = () => modal({title:`Delete “${n.title || 'Untitled'}”?`, body:'The note is removed from your encrypted notes. This can’t be undone.', confirm:'Delete', danger:true, run:() => {
       NOTES.data.notes = NOTES.data.notes.filter(x => x !== n); cur = null; keep(); notesSave(true); drawNotes(); }});

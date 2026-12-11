@@ -314,3 +314,6 @@ Total: roughly 40–45 hours.
   menu). Secret notes fully masked; Show and Edit need the password (notes_verify, checks it against notes.key
   without changing anything). Tested in a separate test folder: wrong password refused, right one shows, Edit
   asks first, masked again after leaving the note.
+- 2026-12-11: Done on a secret note masks it at once (it stayed visible until you left the note). Tests use
+  FILES_TEST_NOTES_DIR so they never touch the saved notes folder. Tested: masked after Done, Show with password,
+  masked again after Edit → Done.

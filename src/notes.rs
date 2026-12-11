@@ -369,6 +369,10 @@ fn location_path() -> Option<PathBuf> {
 
 /// The notes folder picked on this PC, if one has been picked.
 pub fn location() -> Option<String> {
+    // Tests point Files at a throwaway folder without touching the saved choice.
+    if let Ok(t) = std::env::var("FILES_TEST_NOTES_DIR") {
+        return Some(t);
+    }
     let s = std::fs::read_to_string(location_path()?).ok()?;
     let s = s.trim();
     (!s.is_empty()).then(|| s.to_string())

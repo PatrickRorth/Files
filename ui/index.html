@@ -165,8 +165,7 @@ input,textarea{font:inherit;color:inherit;user-select:text}
 .sitem .mini.full i{background:var(--warn)}
 .tdot{width:9px;height:9px;border-radius:50%;flex:none;margin:0 3.5px}
 .side-foot{border-top:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:4px}
-.side-foot.stools{padding:8px 10px;gap:1px}
-.side-foot.stools .slabel{padding-top:2px}
+.side-foot.stools{flex-direction:row;flex-wrap:wrap;gap:4px;padding:8px 10px}
 .toggle{display:flex;align-items:center;gap:10px;padding:5px 6px;border-radius:7px;color:var(--fg2);width:100%;text-align:left}
 .toggle:hover{background:var(--hover);color:var(--fg)}
 .toggle .sw{margin-left:auto;width:30px;height:17px;border-radius:9px;background:var(--line2);position:relative;transition:background .15s}
@@ -1488,7 +1487,7 @@ function renderSide(){
 function sideTools(){
   const list = (SET.sideTools || []).map(id => TOOLS.find(t => t.id === id)).filter(Boolean);
   if (!list.length) return '';
-  return `<div class="side-foot stools"><div class="slabel">Tools</div>${list.map(t => `<button class="sitem" data-act="tool" data-arg="${t.id}"><span class="tw none"></span>${ic(t.icon)}<span class="lb">${esc(t.label)}</span></button>`).join('')}</div>`;
+  return `<div class="side-foot stools">${list.map(t => `<button class="iconbtn" data-act="tool" data-arg="${t.id}" title="${esc(t.label)}" aria-label="${esc(t.label)}">${ic(t.icon)}</button>`).join('')}</div>`;
 }
 function renderHiddenBtn(){
   const b = $('#bHidden'); if (!b) return;

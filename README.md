@@ -122,8 +122,8 @@ otherwise through Windows' own tar.
 ## Hidden files and sidebar tools
 
 The eye button next to Tools (the wrench) shows or hides hidden files: crossed out while they're hidden,
-highlighted while they're shown (Ctrl+H does the same). The bottom of the sidebar has shortcuts to your tools,
-at first Previous versions, Notes and Compare folders. Pick which ones under Settings → Sidebar.
+highlighted while they're shown (Ctrl+H does the same). The bottom of the sidebar has a row of tool icons (hover
+for the name), at first Previous versions, Notes and Compare folders. Pick which ones under Settings → Sidebar.
 
 ## Previous versions
 

@@ -1201,7 +1201,7 @@ function pageGlyph(e, k){
 }
 
 /* ---------- Loading ---------- */
-async function loadPlaces(){ try { S.places = (await invoke('places')).map(p => p.id === 'home' ? {...p, name:'Home'} : p); } catch { S.places = []; } }
+async function loadPlaces(){ try { S.places = await invoke('places'); } catch { S.places = []; } }
 async function loadDrives(){ try { S.drives = await invoke('drives'); } catch { S.drives = []; } }
 // What a location contains. `ident` overrides the active pane's identity (used for the other pane).
 async function listLoc(loc, q, ident){
@@ -1459,7 +1459,7 @@ function renderSide(){
   const prev = $('#side .side-scroll'); const scroll = prev ? prev.scrollTop : 0;
   $('#side').innerHTML = `
     <nav class="side-scroll">
-      <div class="sgroup"><div class="slabel">Favorites</div>
+      <div class="sgroup"><div class="slabel">Home</div>
         ${S.places.map(p => row(p.path, p.name, ic(PLACE_ICON[p.id] || 'folder'), {tree:true})).join('')}
         ${pins.map(p => row(p, baseName(p) || p, ic('pin'), {tree:true})).join('')}
       </div>

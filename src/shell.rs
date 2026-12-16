@@ -3,9 +3,8 @@
 
 use serde::Serialize;
 use std::ffi::c_void;
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use windows::core::{Interface, HSTRING, PCSTR, PCWSTR, PSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
@@ -45,11 +44,6 @@ pub struct ShellItem {
     pub children: Vec<ShellItem>,
 }
 
-pub enum Job {
-    Menu { paths: Vec<String>, background: bool, hwnd: isize, reply: Sender<Res<Vec<ShellItem>>> },
-    Invoke { id: u32, hwnd: isize, reply: Sender<Res<()>> },
-}
-
 struct Held {
     cm: IContextMenu,
     menu: HMENU,
@@ -60,39 +54,49 @@ fn msg(e: windows::core::Error) -> String {
     if m.is_empty() { format!("Windows error {:#x}", e.code().0) } else { m }
 }
 
-/// One STA thread owns the shell menu objects, so the menu built for a right-click
-/// is still alive when the user picks an item from it.
-pub fn spawn_menu_thread() -> Sender<Job> {
-    let (tx, rx): (Sender<Job>, Receiver<Job>) = channel();
-    std::thread::spawn(move || unsafe {
+/// The real menu, for `shellmenu`. One STA thread owns the shell menu objects, so the menu built for a
+/// right-click is still alive when the user picks an item from it.
+struct WindowsMenu {
+    held: Option<Held>,
+}
+
+pub fn windows_menu() -> Box<dyn crate::shellmenu::Backend> {
+    unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let mut held: Option<Held> = None;
-        loop {
-            pump();
-            match rx.recv_timeout(Duration::from_millis(40)) {
-                Ok(Job::Menu { paths, background, hwnd, reply }) => {
-                    if let Some(h) = held.take() {
-                        let _ = DestroyMenu(h.menu);
-                    }
-                    let r = build(&paths, background, HWND(hwnd as *mut c_void)).map(|(h, items)| {
-                        held = Some(h);
-                        items
-                    });
-                    let _ = reply.send(r);
-                }
-                Ok(Job::Invoke { id, hwnd, reply }) => {
-                    let r = match &held {
-                        Some(h) => invoke(&h.cm, id, HWND(hwnd as *mut c_void)),
-                        None => Err("That menu is no longer available. Right-click again.".into()),
-                    };
-                    let _ = reply.send(r);
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
+    }
+    Box::new(WindowsMenu { held: None })
+}
+
+impl WindowsMenu {
+    fn drop_menu(&mut self) {
+        if let Some(h) = self.held.take() {
+            unsafe {
+                let _ = DestroyMenu(h.menu);
             }
         }
-    });
-    tx
+    }
+}
+
+impl Drop for WindowsMenu {
+    fn drop(&mut self) {
+        self.drop_menu();
+    }
+}
+
+impl crate::shellmenu::Backend for WindowsMenu {
+    fn build(&mut self, paths: &[String], background: bool, hwnd: isize) -> Res<Vec<ShellItem>> {
+        self.drop_menu();
+        let (held, items) = unsafe { build(paths, background, HWND(hwnd as *mut c_void))? };
+        self.held = Some(held);
+        Ok(items)
+    }
+    fn invoke(&mut self, id: u32, hwnd: isize) -> Res<()> {
+        let h = self.held.as_ref().ok_or("That menu is no longer available. Right-click again.")?;
+        unsafe { invoke(&h.cm, id, HWND(hwnd as *mut c_void)) }
+    }
+    fn idle(&mut self) {
+        unsafe { pump() }
+    }
 }
 
 unsafe fn pump() {
@@ -390,7 +394,16 @@ fn unframe(mut img: Img) -> (Img, bool) {
 unsafe fn best_icon(path: &str, size: i32) -> Res<(Img, String)> {
     // Programs and shortcuts: read the icon straight from the file that holds it. The shell's image
     // factory sometimes hands back a small icon drawn inside a grey frame, which looks tiny.
-    if let Some((file, index)) = icon_source(path) {
+    // One that is only in the cloud isn't read for its icon: that would download it.
+    let in_cloud = |p: &str| crate::cloud::path(std::path::Path::new(p));
+    if own_icon(path) && in_cloud(path) {
+        return Err("Only in the cloud.".into());
+    }
+    let source = icon_source(path);
+    if source.as_ref().is_some_and(|(f, _)| in_cloud(f)) {
+        return Err("Only in the cloud.".into());
+    }
+    if let Some((file, index)) = source {
         match resource_icon(&file, index, size.clamp(16, 256)) {
             Ok(img) if bbox(&img).is_some() => return Ok((trim(img), format!("resource {file},{index}; "))),
             Ok(_) => {}

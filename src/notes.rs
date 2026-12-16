@@ -1,6 +1,6 @@
 //! Encrypted notes, stored in a folder you pick the first time (a network drive like H:\Files) so they follow
 //! you to a new PC and can't be opened from a PC that has lost its access to that folder. The choice is saved
-//! in %LOCALAPPDATA%\Files\notes-location.txt and can't be changed from Files afterwards.
+//! in %LOCALAPPDATA%\Files\notes-location.txt (or the settings folder the installer was given) and can't be changed from Files afterwards.
 //!
 //! Two files live in the notes folder:
 //! - `notes.key`: a random 32-byte secret, the Argon2id settings, and the notes key (DEK) wrapped twice: once
@@ -364,7 +364,7 @@ pub fn change_password(password: &str, remember: bool) -> Result<(), String> {
 /* ---------- Remember on this PC (DPAPI, this Windows user only) ---------- */
 
 fn location_path() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|d| d.join("Files").join("notes-location.txt"))
+    Some(crate::install::data_dir().join("notes-location.txt"))
 }
 
 /// The notes folder picked on this PC, if one has been picked.
@@ -408,7 +408,7 @@ pub fn dir() -> Result<String, String> {
 }
 
 fn remember_path() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|d| d.join("Files").join("notes-remember.bin"))
+    Some(crate::install::data_dir().join("notes-remember.bin"))
 }
 
 #[derive(Serialize, Deserialize, Default)]

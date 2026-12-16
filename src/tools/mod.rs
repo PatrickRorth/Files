@@ -10,6 +10,7 @@ pub mod image;
 pub mod jobs;
 pub mod locks;
 pub mod longpaths;
+pub mod names;
 pub mod rename;
 pub mod robocopy;
 pub mod robojobs;

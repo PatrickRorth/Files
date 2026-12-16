@@ -209,7 +209,7 @@ pub struct Scan {
 }
 
 fn cache_path() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|d| d.join("Files").join("shadows.json"))
+    Some(crate::install::data_dir().join("shadows.json"))
 }
 
 pub fn cached() -> Scan {

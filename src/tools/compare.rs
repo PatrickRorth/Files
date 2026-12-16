@@ -16,6 +16,7 @@ struct Meta {
     dir: bool,
     size: u64,
     modified: f64,
+    cloud: bool,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -32,6 +33,8 @@ pub struct Diff {
     pub rsize: u64,
     pub lmod: f64,
     pub rmod: f64,
+    /// Asked to compare the contents, but one side is only in the cloud: judged by size and date instead.
+    pub by_date: bool,
 }
 
 fn meta(md: &fs::Metadata) -> Meta {
@@ -39,6 +42,7 @@ fn meta(md: &fs::Metadata) -> Meta {
         dir: md.is_dir(),
         size: if md.is_dir() { 0 } else { md.len() },
         modified: md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64).unwrap_or(0.0),
+        cloud: crate::cloud::only(md),
     }
 }
 
@@ -98,8 +102,8 @@ pub fn compare(left: &str, right: &str, recursive: bool, by_content: bool, cance
             seen += 1;
             rep.report(seen, 0, &rel);
             match (la.get(k), ra.get(k)) {
-                (Some((n, m)), None) => out.push(Diff { rel: join(n), kind: "left".into(), newer: String::new(), dir: m.dir, lsize: m.size, rsize: 0, lmod: m.modified, rmod: 0.0 }),
-                (None, Some((n, m))) => out.push(Diff { rel: join(n), kind: "right".into(), newer: String::new(), dir: m.dir, lsize: 0, rsize: m.size, lmod: 0.0, rmod: m.modified }),
+                (Some((n, m)), None) => out.push(Diff { rel: join(n), kind: "left".into(), newer: String::new(), dir: m.dir, lsize: m.size, rsize: 0, lmod: m.modified, rmod: 0.0, by_date: false }),
+                (None, Some((n, m))) => out.push(Diff { rel: join(n), kind: "right".into(), newer: String::new(), dir: m.dir, lsize: 0, rsize: m.size, lmod: 0.0, rmod: m.modified, by_date: false }),
                 (Some((n, a)), Some((_, b))) => {
                     if a.dir && b.dir {
                         if recursive {
@@ -109,14 +113,15 @@ pub fn compare(left: &str, right: &str, recursive: bool, by_content: bool, cance
                     }
                     if a.dir != b.dir {
                         // A file on one side and a folder on the other: show it as changed, don't copy over it blindly.
-                        out.push(Diff { rel: join(n), kind: "changed".into(), newer: String::new(), dir: false, lsize: a.size, rsize: b.size, lmod: a.modified, rmod: b.modified });
+                        out.push(Diff { rel: join(n), kind: "changed".into(), newer: String::new(), dir: false, lsize: a.size, rsize: b.size, lmod: a.modified, rmod: b.modified, by_date: false });
                         continue;
                     }
                     // Timestamps within 2 s count as equal (FAT and some network drives round them).
                     let times_equal = (a.modified - b.modified).abs() <= 2000.0;
+                    let by_date = by_content && a.size == b.size && (a.cloud || b.cloud);
                     let same = if a.size != b.size {
                         false
-                    } else if by_content {
+                    } else if by_content && !by_date {
                         let p = join(n);
                         match (file_hash(&l.join(&p), cancel), file_hash(&r.join(&p), cancel)) {
                             (Some(x), Some(y)) => x == y,
@@ -135,6 +140,7 @@ pub fn compare(left: &str, right: &str, recursive: bool, by_content: bool, cance
                         rsize: b.size,
                         lmod: a.modified,
                         rmod: b.modified,
+                        by_date,
                     });
                 }
                 (None, None) => {}

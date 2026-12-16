@@ -33,6 +33,9 @@ pub struct DupResult {
     pub groups: Vec<Group>,
     pub scanned: u64,
     pub wasted: u64,
+    /// Files that are only in the cloud and could have a copy here, and their size. Comparing them downloads them.
+    pub cloud: u64,
+    pub cloud_bytes: u64,
     pub partial: bool,
 }
 
@@ -46,7 +49,7 @@ fn is_reparse(md: &fs::Metadata) -> bool {
     md.file_type().is_symlink()
 }
 
-fn list_files(root: &Path, min_size: u64, cancel: &AtomicBool, rep: &mut Reporter) -> Vec<(PathBuf, u64, f64)> {
+fn list_files(root: &Path, min_size: u64, cancel: &AtomicBool, rep: &mut Reporter) -> Vec<(PathBuf, u64, f64, bool)> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -62,7 +65,7 @@ fn list_files(root: &Path, min_size: u64, cancel: &AtomicBool, rep: &mut Reporte
                 }
             } else if md.len() >= min_size.max(1) {
                 let m = md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64).unwrap_or(0.0);
-                out.push((e.path(), md.len(), m));
+                out.push((e.path(), md.len(), m, crate::cloud::only(&md)));
             }
         }
         rep.report(out.len() as u64, 0, "Listing files");
@@ -93,18 +96,30 @@ fn digest(path: &Path, limit: Option<u64>, cancel: &AtomicBool, done: &mut u64, 
     Some(h.finalize().into())
 }
 
-pub fn find(root: &str, min_size: u64, cancel: &AtomicBool, rep: &mut Reporter) -> Result<DupResult, String> {
+pub fn find(root: &str, min_size: u64, include_cloud: bool, cancel: &AtomicBool, rep: &mut Reporter) -> Result<DupResult, String> {
     let root = PathBuf::from(root);
     if !root.is_dir() {
         return Err("Pick a folder to search.".into());
     }
     let files = list_files(&root, min_size, cancel, rep);
     let scanned = files.len() as u64;
-    let mut by_size: HashMap<u64, Vec<(PathBuf, f64)>> = HashMap::new();
-    for (p, s, m) in files {
-        by_size.entry(s).or_default().push((p, m));
+    let mut by_size: HashMap<u64, Vec<(PathBuf, f64, bool)>> = HashMap::new();
+    for (p, s, m, c) in files {
+        by_size.entry(s).or_default().push((p, m, c));
     }
-    let candidates: Vec<(u64, Vec<(PathBuf, f64)>)> = by_size.into_iter().filter(|(_, v)| v.len() > 1).collect();
+    let (mut cloud, mut cloud_bytes) = (0, 0);
+    let candidates: Vec<(u64, Vec<(PathBuf, f64)>)> = by_size
+        .into_iter()
+        .filter(|(_, v)| v.len() > 1)
+        .map(|(s, v)| {
+            let keep: Vec<(PathBuf, f64)> = v.iter().filter(|f| include_cloud || !f.2).map(|f| (f.0.clone(), f.1)).collect();
+            let left_out = (v.len() - keep.len()) as u64;
+            cloud += left_out;
+            cloud_bytes += left_out * s;
+            (s, keep)
+        })
+        .filter(|(_, v)| v.len() > 1)
+        .collect();
     // Bytes we may have to read, for the progress bar: the prefix of every candidate, plus the rest of big ones.
     let total: u64 = candidates.iter().map(|(s, v)| v.len() as u64 * (*s).min(PREFIX) + if *s > PREFIX { v.len() as u64 * (s - PREFIX) } else { 0 }).sum();
     let mut done = 0u64;
@@ -140,7 +155,7 @@ pub fn find(root: &str, min_size: u64, cancel: &AtomicBool, rep: &mut Reporter) 
     }
     groups.sort_by(|a, b| (b.size * (b.files.len() as u64 - 1)).cmp(&(a.size * (a.files.len() as u64 - 1))));
     let wasted = groups.iter().map(|g| g.size * (g.files.len() as u64 - 1)).sum();
-    Ok(DupResult { groups, scanned, wasted, partial: cancelled(cancel) })
+    Ok(DupResult { groups, scanned, wasted, cloud, cloud_bytes, partial: cancelled(cancel) })
 }
 
 #[cfg(test)]
@@ -161,7 +176,7 @@ mod tests {
         fs::write(d.join("x.txt"), b"hello").unwrap();
         fs::write(d.join("sub").join("y.txt"), b"hello").unwrap();
         fs::write(d.join("z.txt"), b"world").unwrap();
-        let r = find(d.to_str().unwrap(), 1, &AtomicBool::new(false), &mut Reporter::new(None, 0)).unwrap();
+        let r = find(d.to_str().unwrap(), 1, false, &AtomicBool::new(false), &mut Reporter::new(None, 0)).unwrap();
         assert_eq!(r.groups.len(), 2, "{:?}", r.groups);
         assert_eq!(r.groups[0].size, 200_000);
         assert_eq!(r.groups[0].files.len(), 2);
@@ -169,8 +184,17 @@ mod tests {
         assert_eq!(r.groups[1].files.len(), 2);
         assert_eq!(r.wasted, 200_005);
         // Minimum size filters out the small pair
-        let r = find(d.to_str().unwrap(), 1000, &AtomicBool::new(false), &mut Reporter::new(None, 0)).unwrap();
+        let r = find(d.to_str().unwrap(), 1000, false, &AtomicBool::new(false), &mut Reporter::new(None, 0)).unwrap();
         assert_eq!(r.groups.len(), 1);
+        // A copy that is only in the cloud is counted, not read, unless asked for
+        #[cfg(windows)]
+        {
+            crate::cloud::mark(&d.join("a.bin"), true);
+            let r = find(d.to_str().unwrap(), 1000, false, &AtomicBool::new(false), &mut Reporter::new(None, 0)).unwrap();
+            assert_eq!((r.groups.len(), r.cloud, r.cloud_bytes), (0, 1, 200_000));
+            let r = find(d.to_str().unwrap(), 1000, true, &AtomicBool::new(false), &mut Reporter::new(None, 0)).unwrap();
+            assert_eq!((r.groups.len(), r.cloud), (1, 0));
+        }
         fs::remove_dir_all(&d).ok();
     }
 }

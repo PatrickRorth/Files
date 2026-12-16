@@ -127,6 +127,48 @@ fn rm(p: &Path, fails: &mut Vec<Failure>) -> bool {
     false
 }
 
+/// Whether a program has this open in a way that keeps it from being moved or deleted. Asks Windows for the right
+/// to delete it, without doing so and without reading it.
+#[cfg(windows)]
+pub fn held(p: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x1_0000;
+    const BACKUP_SEMANTICS_AND_OPEN_REPARSE_POINT: u32 = 0x0200_0000 | 0x0020_0000;
+    let r = std::fs::OpenOptions::new().access_mode(DELETE).share_mode(7).custom_flags(BACKUP_SEMANTICS_AND_OPEN_REPARSE_POINT).open(p);
+    matches!(r, Err(e) if matches!(e.raw_os_error(), Some(32) | Some(33)))
+}
+#[cfg(not(windows))]
+pub fn held(_: &Path) -> bool {
+    false
+}
+
+/// What a program has open: this item, or the first such file or folder inside it (looks at up to 5,000).
+pub fn in_use(p: &Path) -> Option<PathBuf> {
+    let mut stack = vec![verbatim(p)];
+    let mut seen = 0;
+    while let Some(p) = stack.pop() {
+        let md = std::fs::symlink_metadata(&p).ok()?;
+        // A folder with an open file in it counts as held too; the file inside is the better answer.
+        if md.is_dir() && !is_reparse(&md) {
+            let inside = std::fs::read_dir(&p).map(|rd| rd.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
+            for c in &inside {
+                seen += 1;
+                if seen > 5000 {
+                    return None;
+                }
+                if c.symlink_metadata().is_ok_and(|m| !m.is_dir()) && held(c) {
+                    return Some(PathBuf::from(plain(c)));
+                }
+            }
+            stack.extend(inside.into_iter().filter(|c| c.symlink_metadata().is_ok_and(|m| m.is_dir() && !is_reparse(&m))));
+        }
+        if held(&p) {
+            return Some(PathBuf::from(plain(&p)));
+        }
+    }
+    None
+}
+
 /// Deletes `paths` permanently, as far as Windows allows. Returns what couldn't be deleted.
 pub fn delete(paths: &[String]) -> Vec<Failure> {
     let mut fails = Vec::new();

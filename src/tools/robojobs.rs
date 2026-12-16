@@ -50,8 +50,7 @@ pub struct SavedJob {
 }
 
 fn dir() -> PathBuf {
-    // Asks Windows for the folder: Task Scheduler may start us without %LOCALAPPDATA% set.
-    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("Files")
+    crate::install::data_dir()
 }
 fn file() -> PathBuf {
     dir().join("robocopy-jobs.json")

@@ -1,4 +1,5 @@
-//! The copy queue: copy and move jobs run one after another on a worker thread, with progress, speed, pause and
+//! The copy queue: copy and move jobs run one after another, except that jobs on different disks run at the same time
+//! (each on its own thread), with progress, speed, pause and
 //! stop, and a question whenever a name already exists (replace, skip or keep both).
 
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 mod archive_jobs;
+mod disks;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +33,24 @@ pub struct Conflict {
     pub dst_dir: bool,
 }
 
+/// An item that couldn't be copied or moved because a program has a file open. Nothing of it was changed, so it can
+/// be tried again once the program lets go.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Stuck {
+    pub source: PathBuf,
+    /// What is open: the source, or what it was going to replace.
+    pub file: PathBuf,
+    #[serde(skip)]
+    target: PathBuf,
+    /// The item of the job it belongs to (itself, or the folder it is in).
+    #[serde(skip)]
+    root: PathBuf,
+    /// The person already chose to replace what is there.
+    #[serde(skip)]
+    replace: bool,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
@@ -51,6 +71,13 @@ pub struct Job {
     pub bytes_per_sec: u64,
     pub error_count: u64,
     pub errors: Vec<String>,
+    /// Open in a program (counted in `error_count` too, but not in `errors`). The window gets the first 100.
+    #[serde(serialize_with = "first_100")]
+    pub stuck: Vec<Stuck>,
+    pub stuck_count: u64,
+    /// For trying again: exactly these items, instead of `sources`.
+    #[serde(skip)]
+    again: Vec<Stuck>,
     /// The new top-level items (for selecting them, and for undo).
     pub results: Vec<String>,
     /// For moves: where each top-level item came from, matching `results` (for undo).
@@ -76,13 +103,33 @@ pub struct Job {
     for_all: Option<Choice>,
     #[serde(skip)]
     sample: (Option<Instant>, u64),
+    /// The disks it reads from and writes to (see `disks`).
+    #[serde(skip)]
+    disks: Vec<String>,
+}
+
+fn first_100<S: serde::Serializer>(v: &[Stuck], s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(v.iter().take(100))
+}
+
+fn is_locked(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(32) | Some(33))
+}
+
+/// Whether a program keeps this file from being copied (read) or moved (deleted where it is).
+fn busy(p: &Path, copy: bool) -> bool {
+    let p = crate::forcedel::verbatim(p);
+    if copy {
+        matches!(std::fs::File::open(p), Err(e) if is_locked(&e))
+    } else {
+        crate::forcedel::held(&p)
+    }
 }
 
 #[derive(Default)]
 struct State {
     jobs: VecDeque<Job>,
     next: u64,
-    worker: bool,
 }
 
 #[derive(Default)]
@@ -135,27 +182,43 @@ impl Queue {
     }
 
     pub fn add_with(&self, sources: Vec<String>, dest: String, kind: &str, verify: bool) -> u64 {
+        self.push(sources, dest, kind, verify, vec![])
+    }
+
+    /// A new job for what was stuck in a finished one, which then leaves the list.
+    pub fn retry(&self, id: u64) -> Option<u64> {
+        let (dest, kind, verify, again) =
+            self.with(id, |j| matches!(j.status.as_str(), "done" | "stopped").then(|| (j.dest.clone(), j.kind.clone(), j.verify, std::mem::take(&mut j.stuck))))??;
+        if again.is_empty() {
+            return None;
+        }
+        self.clear(Some(id));
+        let sources = again.iter().map(|s| s.source.to_string_lossy().into_owned()).collect();
+        Some(self.push(sources, dest, &kind, verify, again))
+    }
+
+    fn push(&self, sources: Vec<String>, dest: String, kind: &str, verify: bool, again: Vec<Stuck>) -> u64 {
+        let paths: Vec<&str> = sources.iter().map(String::as_str).chain(Some(dest.as_str())).collect();
+        let disks = disks::of(&paths);
+        self.push_on(sources, dest, kind, verify, again, disks)
+    }
+
+    fn push_on(&self, sources: Vec<String>, dest: String, kind: &str, verify: bool, again: Vec<Stuck>, disks: Vec<String>) -> u64 {
         let copy = kind != "move";
         let kind = kind.to_string();
         let id;
-        let start_worker;
         {
             let mut s = self.lock();
             s.next += 1;
             id = s.next;
             s.jobs.push_back(Job {
                 id, copy, kind, dest, sources, status: "queued".into(), total_bytes: 0, done_bytes: 0, total_files: 0, done_files: 0,
-                skipped: 0, current: String::new(), bytes_per_sec: 0, error_count: 0, errors: vec![], results: vec![], moved_from: vec![],
-                merged: vec![], replaced: vec![], conflict: None, verify, verified: 0, mismatched: 0, pause: false, cancel: false, answer: None, for_all: None, sample: (None, 0),
+                skipped: 0, current: String::new(), bytes_per_sec: 0, error_count: 0, errors: vec![], stuck: vec![], stuck_count: 0, again, results: vec![], moved_from: vec![],
+                merged: vec![], replaced: vec![], conflict: None, verify, verified: 0, mismatched: 0, pause: false, cancel: false, answer: None, for_all: None, sample: (None, 0), disks,
             });
-            start_worker = !s.worker;
-            s.worker = true;
-        }
-        if start_worker {
-            let q = self.clone();
-            std::thread::spawn(move || q.work());
         }
         self.emit(true);
+        self.start_ready();
         id
     }
 
@@ -231,6 +294,27 @@ impl Queue {
         });
     }
 
+    /// Whether a program has `p` open, after a short wait: a virus scanner or OneDrive often has a file open for just a
+    /// moment. Only the first few wait, so a folder full of open files doesn't take minutes.
+    fn still_busy(&self, id: u64, p: &Path, copy: bool) -> bool {
+        if !busy(p, copy) {
+            return false;
+        }
+        if self.with(id, |j| j.stuck.len()).unwrap_or(0) < 5 {
+            std::thread::sleep(Duration::from_millis(300));
+            return busy(p, copy);
+        }
+        true
+    }
+
+    fn stuck(&self, id: u64, s: Stuck) {
+        self.with(id, |j| {
+            j.error_count += 1;
+            j.stuck_count += 1;
+            j.stuck.push(s);
+        });
+    }
+
     fn progress(&self, id: u64, add_bytes: u64, current: Option<&str>) {
         self.with(id, |j| {
             j.done_bytes += add_bytes;
@@ -299,31 +383,38 @@ impl Queue {
         answer
     }
 
-    fn work(&self) {
-        loop {
-            let next = {
-                let mut s = self.lock();
-                match s.jobs.iter_mut().find(|j| j.status == "queued") {
-                    Some(j) => {
-                        j.status = "counting".into();
-                        Some(j.id)
-                    }
-                    None => {
-                        s.worker = false;
-                        None
-                    }
+    /// Starts every waiting job whose disks are free: not used by a job that runs, and not by a job that has waited
+    /// longer (so a later job never gets ahead of an earlier one on the same disk).
+    fn start_ready(&self) {
+        let ready: Vec<u64> = {
+            let mut s = self.lock();
+            let mut taken: Vec<String> = s.jobs.iter().filter(|j| !matches!(j.status.as_str(), "queued" | "done" | "stopped")).flat_map(|j| j.disks.clone()).collect();
+            let mut ready = Vec::new();
+            for j in s.jobs.iter_mut().filter(|j| j.status == "queued") {
+                if !j.disks.iter().any(|d| taken.contains(d)) {
+                    j.status = "counting".into();
+                    ready.push(j.id);
                 }
-            };
-            let Some(id) = next else { return };
-            self.emit(true);
-            self.run(id);
-            self.with(id, |j| {
-                j.status = if j.cancel { "stopped" } else { "done" }.into();
-                j.conflict = None;
-                j.current.clear();
-            });
-            self.emit(true);
+                taken.extend(j.disks.iter().cloned());
+            }
+            ready
+        };
+        for id in ready {
+            let q = self.clone();
+            std::thread::spawn(move || q.work(id));
         }
+    }
+
+    fn work(&self, id: u64) {
+        self.emit(true);
+        self.run(id);
+        self.with(id, |j| {
+            j.status = if j.cancel { "stopped" } else { "done" }.into();
+            j.conflict = None;
+            j.current.clear();
+        });
+        self.emit(true);
+        self.start_ready();
     }
 
     fn run(&self, id: u64) {
@@ -338,6 +429,10 @@ impl Queue {
             j.status = "running".into();
         });
         self.emit(true);
+        let again = self.with(id, |j| std::mem::take(&mut j.again)).unwrap_or_default();
+        if !again.is_empty() {
+            return self.run_again(id, again, copy);
+        }
         let d = PathBuf::from(&dest);
         for src in &sources {
             if self.cancelled(id) {
@@ -375,7 +470,7 @@ impl Queue {
             // Copying into the folder it's already in makes "name - Copy", like File Explorer.
             let target = if same_folder { crate::unique_path(&d, &name, s.is_dir(), true) } else { d.join(&name) };
             let merged = s.is_dir() && target.is_dir();
-            match self.item(id, &s, &target, copy, true) {
+            match self.item(id, &s, &target, copy, &s, None) {
                 Some(t) => self.with(id, |j| {
                     j.results.push(t.to_string_lossy().into_owned());
                     j.merged.push(merged);
@@ -388,8 +483,41 @@ impl Queue {
         }
     }
 
-    /// Copies or moves one item to `target`, asking about conflicts. Returns where it ended up (None = skipped/failed).
-    fn item(&self, id: u64, s: &Path, target: &Path, copy: bool, top: bool) -> Option<PathBuf> {
+    fn run_again(&self, id: u64, again: Vec<Stuck>, copy: bool) {
+        for (i, a) in again.iter().enumerate() {
+            if self.cancelled(id) {
+                // Stopped: what wasn't tried can still be tried later.
+                self.with(id, |j| {
+                    j.stuck.extend(again[i..].iter().cloned());
+                    j.stuck_count = j.stuck.len() as u64;
+                    j.error_count += (again.len() - i) as u64;
+                });
+                return;
+            }
+            // Something inside a folder belongs to the folder's own undo step, so it doesn't get one of its own.
+            let part = a.source != a.root || (a.source.is_dir() && a.target.is_dir());
+            let Some(t) = self.item(id, &a.source, &a.target, copy, &a.root, a.replace.then_some(Choice::Replace)) else { continue };
+            self.with(id, |j| {
+                j.results.push(t.to_string_lossy().into_owned());
+                j.merged.push(part);
+                if !copy {
+                    j.moved_from.push(a.source.to_string_lossy().into_owned());
+                }
+            });
+            // The last file is out: the folders it was in go too, if nothing else is in them.
+            if !copy {
+                for dir in a.source.ancestors().skip(1).take_while(|p| p.starts_with(&a.root)) {
+                    if std::fs::remove_dir(dir).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Copies or moves one item to `target`, asking about conflicts (unless `choice` is already made). `root` is the
+    /// item of the job it belongs to. Returns where it ended up (None = skipped/failed).
+    fn item(&self, id: u64, s: &Path, target: &Path, copy: bool, root: &Path, choice: Option<Choice>) -> Option<PathBuf> {
         if !self.wait_if_paused(id) {
             return None;
         }
@@ -402,7 +530,16 @@ impl Queue {
         if let Ok(tm) = std::fs::symlink_metadata(&target) {
             // Two folders merge (their files may conflict one by one); anything else asks.
             if !(src_dir && tm.is_dir()) {
-                match self.decide(id, s, &target)? {
+                // Asking about a file that can't be copied or moved anyway would be a waste of an answer.
+                if !src_dir && self.still_busy(id, s, copy) {
+                    self.stuck(id, Stuck { source: s.into(), file: s.into(), target, root: root.into(), replace: false });
+                    return None;
+                }
+                let choice = match choice {
+                    Some(c) => c,
+                    None => self.decide(id, s, &target)?,
+                };
+                match choice {
                     Choice::Skip => {
                         let (f, b) = count(&[s.to_string_lossy().into_owned()]);
                         self.with(id, |j| {
@@ -418,6 +555,12 @@ impl Queue {
                         target = crate::unique_path(&dir, &name, src_dir, false);
                     }
                     Choice::Replace => {
+                        if let Some(f) = crate::forcedel::in_use(&target) {
+                            if self.still_busy(id, &f, false) {
+                                self.stuck(id, Stuck { source: s.into(), file: f, target, root: root.into(), replace: true });
+                                return None;
+                            }
+                        }
                         if let Err(e) = crate::discard_replaced(&target) {
                             self.error(id, format!("{}: couldn't replace it ({e}).", target.display()));
                             return None;
@@ -429,7 +572,16 @@ impl Queue {
         }
         if !copy && !target.exists() {
             // Same drive: a move is just a rename, instant even for big folders.
-            if std::fs::rename(s, &target).is_ok() {
+            let mut moved = std::fs::rename(s, &target);
+            if !src_dir && moved.is_err() && busy(s, false) {
+                // Copying it and then failing to remove the original would leave two of them.
+                if self.still_busy(id, s, false) {
+                    self.stuck(id, Stuck { source: s.into(), file: s.into(), target, root: root.into(), replace: false });
+                    return None;
+                }
+                moved = std::fs::rename(s, &target);
+            }
+            if moved.is_ok() {
                 let (f, b) = count(&[target.to_string_lossy().into_owned()]);
                 self.with(id, |j| j.done_files += f);
                 self.progress(id, b, s.file_name().and_then(|n| n.to_str()));
@@ -452,16 +604,23 @@ impl Queue {
                 if self.cancelled(id) {
                     return None;
                 }
-                self.item(id, &e.path(), &target.join(e.file_name()), copy, false);
+                self.item(id, &e.path(), &target.join(e.file_name()), copy, root, None);
             }
             if !copy {
-                let _ = std::fs::remove_dir(s); // only if everything inside was moved
+                // Only goes if everything inside was moved. An empty one can be open too, as in a terminal that is in it.
+                if std::fs::remove_dir(s).is_err_and(|e| is_locked(&e)) {
+                    self.stuck(id, Stuck { source: s.into(), file: s.into(), target: target.clone(), root: root.into(), replace: false });
+                }
             }
             return Some(target);
         }
         let label = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         self.progress(id, 0, Some(&label));
-        match copy_file(self, id, s, &target) {
+        let mut copied = copy_file(self, id, s, &target);
+        if copied.as_ref().is_err_and(is_locked) && !self.still_busy(id, s, true) {
+            copied = copy_file(self, id, s, &target);
+        }
+        match copied {
             Ok(()) => {
                 if self.with(id, |j| j.verify).unwrap_or(false) {
                     self.progress(id, 0, Some(&format!("Checking {label}")));
@@ -486,6 +645,15 @@ impl Queue {
                 }
                 if !copy {
                     if let Err(e) = std::fs::remove_file(s) {
+                        if is_locked(&e) && s.exists() {
+                            // Opened while it was being copied. The original stays, so the copy goes.
+                            let size = std::fs::metadata(&target).map_or(0, |m| m.len());
+                            if std::fs::remove_file(&target).is_ok() {
+                                self.with(id, |j| j.done_bytes = j.done_bytes.saturating_sub(size));
+                                self.stuck(id, Stuck { source: s.into(), file: s.into(), target, root: root.into(), replace: false });
+                                return None;
+                            }
+                        }
                         self.error(id, format!("{}: copied, but the original couldn't be removed ({}).", s.display(), crate::friendly(e)));
                     }
                 }
@@ -493,10 +661,11 @@ impl Queue {
                 Some(target)
             }
             Err(e) => {
-                if !self.cancelled(id) {
-                    self.error(id, format!("{}: {e}", s.display()));
+                if is_locked(&e) {
+                    self.stuck(id, Stuck { source: s.into(), file: s.into(), target, root: root.into(), replace: false });
+                } else if !self.cancelled(id) {
+                    self.error(id, format!("{}: {}", s.display(), crate::friendly(e)));
                 }
-                let _ = top;
                 None
             }
         }
@@ -560,7 +729,7 @@ pub(crate) fn count(paths: &[String]) -> (u64, u64) {
 /// Copies one file with Windows' CopyFileEx (keeps dates and attributes like File Explorer), reporting progress
 /// and honoring pause and stop between chunks.
 #[cfg(windows)]
-fn copy_file(q: &Queue, id: u64, src: &Path, dst: &Path) -> Result<(), String> {
+fn copy_file(q: &Queue, id: u64, src: &Path, dst: &Path) -> std::io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::CopyFileExW;
     const COPY_FILE_FAIL_IF_EXISTS: u32 = 1;
     struct Ctx<'a> {
@@ -607,15 +776,12 @@ fn copy_file(q: &Queue, id: u64, src: &Path, dst: &Path) -> Result<(), String> {
     }
     let e = std::io::Error::last_os_error();
     let _ = std::fs::remove_file(dst); // no half-copied files left behind
-    if e.raw_os_error() == Some(1235) {
-        return Err("stopped".into());
-    }
-    Err(crate::friendly(e))
+    Err(e)
 }
 
 #[cfg(not(windows))]
-fn copy_file(q: &Queue, id: u64, src: &Path, dst: &Path) -> Result<(), String> {
-    let n = std::fs::copy(src, dst).map_err(|e| e.to_string())?;
+fn copy_file(q: &Queue, id: u64, src: &Path, dst: &Path) -> std::io::Result<()> {
+    let n = std::fs::copy(src, dst)?;
     q.progress(id, n, None);
     Ok(())
 }
@@ -637,6 +803,119 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         panic!("job didn't finish: {:?}", q.list().into_iter().find(|j| j.id == id));
+    }
+
+    #[test]
+    fn jobs_on_other_disks_run_at_the_same_time() {
+        let d = std::env::temp_dir().join(format!("files-disks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for o in ["A", "B", "C"] {
+            std::fs::create_dir_all(d.join(o)).unwrap();
+        }
+        std::fs::write(d.join("x.txt"), "x").unwrap();
+        std::fs::write(d.join("A/x.txt"), "old").unwrap();
+        let q = Queue::default();
+        let s = |p: &str| d.join(p).to_string_lossy().into_owned();
+        let on = |dest: &str, disk: &[&str]| q.push_on(vec![s("x.txt")], s(dest), "copy", false, vec![], disk.iter().map(|x| x.to_string()).collect());
+        // The first job waits for an answer and keeps disk 1 busy meanwhile.
+        let first = on("A", &["disk:0", "disk:1"]);
+        assert!(wait_done(&q, first).conflict.is_some());
+        let same = on("B", &["disk:1"]);
+        let other = on("C", &["disk:2"]);
+        assert_eq!(wait_done(&q, other).status, "done");
+        assert!(d.join("C/x.txt").exists());
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(q.list().into_iter().find(|j| j.id == same).unwrap().status, "queued", "same disk: it waits");
+        // A later job on a free disk, but behind a waiting one on the same disk, waits too.
+        let behind = on("C", &["disk:1", "disk:3"]);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(q.list().into_iter().find(|j| j.id == behind).unwrap().status, "queued");
+        q.resolve(first, Choice::Skip, false);
+        assert_eq!(wait_done(&q, same).status, "done");
+        assert!(d.join("B/x.txt").exists());
+        let j = wait_done(&q, behind);
+        assert!(j.conflict.is_some(), "{j:?}");
+        q.cancel(behind);
+        let stopped = (0..100).any(|_| { std::thread::sleep(Duration::from_millis(25)); q.list().iter().any(|j| j.id == behind && j.status == "stopped") });
+        assert!(stopped, "Stop ends a job that waits for an answer");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn open_files_stay_whole_and_can_be_tried_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = std::env::temp_dir().join(format!("files-stuck-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let s = |p: &str| d.join(p).to_string_lossy().into_owned();
+        // share 0 = nobody else may even read it, 1 = others may read it but not move it.
+        let hold = |p: &str, share: u32| std::fs::OpenOptions::new().read(true).share_mode(share).open(d.join(p)).unwrap();
+        let read = |p: &str| std::fs::read_to_string(d.join(p)).unwrap();
+        std::fs::create_dir_all(d.join("Out")).unwrap();
+        std::fs::create_dir_all(d.join("dir").join("sub")).unwrap();
+        std::fs::write(d.join("a.txt"), "new").unwrap();
+        std::fs::write(d.join("dir/one.txt"), "1").unwrap();
+        std::fs::write(d.join("dir/sub/plan.txt"), "p").unwrap();
+        let q = Queue::default();
+
+        // Copying a file nobody may read: nothing is left in the destination, and trying again copies it.
+        let h = hold("a.txt", 0);
+        let j = wait_done(&q, q.add(vec![s("a.txt")], s("Out"), "copy"));
+        assert_eq!((j.error_count, j.stuck.len(), j.errors.len(), j.results.len()), (1, 1, 0, 0), "{j:?}");
+        assert!(!d.join("Out/a.txt").exists());
+        drop(h);
+        let again = q.retry(j.id).unwrap();
+        assert!(q.retry(j.id).is_none() && q.list().iter().all(|x| x.id != j.id), "once");
+        let j = wait_done(&q, again);
+        assert_eq!((j.error_count, j.done_files, j.merged.clone()), (0, 1, vec![false]), "{j:?}");
+        assert_eq!(read("Out/a.txt"), "new");
+
+        // Moving a folder with an open file in it: the rest goes, that file stays only where it was.
+        let h = hold("dir/sub/plan.txt", 1);
+        let j = wait_done(&q, q.add(vec![s("dir")], s("Out"), "move"));
+        assert_eq!((j.error_count, j.stuck.len()), (1, 1), "{j:?}");
+        assert!(j.stuck[0].file.ends_with("plan.txt"));
+        assert!(d.join("Out/dir/one.txt").exists() && !d.join("dir/one.txt").exists());
+        assert!(!d.join("Out/dir/sub/plan.txt").exists() && d.join("dir/sub/plan.txt").exists());
+        // Still open: stuck again. Then closed: it follows, and the empty folders are gone.
+        let j = wait_done(&q, q.retry(j.id).unwrap());
+        assert_eq!(j.stuck.len(), 1, "{j:?}");
+        drop(h);
+        let j = wait_done(&q, q.retry(j.id).unwrap());
+        assert_eq!((j.error_count, j.merged.clone()), (0, vec![true]), "{j:?}");
+        assert_eq!(read("Out/dir/sub/plan.txt"), "p");
+        assert!(!d.join("dir").exists());
+
+        // Replacing a file that is open: both stay as they are, and trying again doesn't ask a second time.
+        std::fs::write(d.join("a.txt"), "newer").unwrap();
+        let h = hold("Out/a.txt", 1);
+        let id = q.add(vec![s("a.txt")], s("Out"), "copy");
+        assert!(wait_done(&q, id).conflict.is_some());
+        q.resolve(id, Choice::Replace, false);
+        let j = wait_done(&q, id);
+        assert_eq!((j.stuck.len(), j.replaced.len()), (1, 0), "{j:?}");
+        assert!(j.stuck[0].file.ends_with("Out\\a.txt") && read("Out/a.txt") == "new");
+        drop(h);
+        let j = wait_done(&q, q.retry(id).unwrap());
+        assert_eq!((j.status.as_str(), j.error_count, j.replaced.len()), ("done", 0, 1), "{j:?}");
+        assert_eq!(read("Out/a.txt"), "newer");
+
+        // An open source is found before anything is asked or replaced.
+        let h = hold("a.txt", 1);
+        let j = wait_done(&q, q.add(vec![s("a.txt")], s("Out"), "move"));
+        assert!(j.conflict.is_none() && j.stuck.len() == 1 && d.join("Out/a.txt").exists(), "{j:?}");
+        drop(h);
+
+        // Open for a moment only: it still goes, without a word.
+        std::fs::write(d.join("short.txt"), "x").unwrap();
+        let h = hold("short.txt", 0);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(h);
+        });
+        let j = wait_done(&q, q.add(vec![s("short.txt")], s("Out"), "move"));
+        assert_eq!((j.error_count, j.results.len()), (0, 1), "{j:?}");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

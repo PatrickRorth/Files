@@ -266,6 +266,9 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .lpp small{display:block;color:var(--fg3);font-size:11.5px}
 .qerr summary{cursor:pointer;color:var(--fg2)}
 .qerr div{color:var(--fg3);font-size:12px;overflow-wrap:anywhere;padding:2px 0}
+.qstuck{display:flex;align-items:center;gap:8px;min-width:0}
+.qstuck span{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--fg2)}
+.qstucks{display:flex;flex-direction:column;gap:6px;max-height:180px;overflow:auto}
 #qconf{z-index:95}
 /* Quick look */
 #ql{position:fixed;inset:0;z-index:92;background:rgb(10 14 24 / .55);display:flex;align-items:center;justify-content:center;padding:28px}
@@ -309,6 +312,9 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .badges .tdot{width:8px;height:8px;margin:0;box-shadow:0 0 0 2px var(--bg)}
 .star-badge{color:var(--t-yellow);display:inline-grid}
 .star-badge .ic{width:13px;height:13px;fill:currentColor}
+.cloud-badge{color:var(--fg3);display:inline-grid}
+.cloud-badge .ic{width:14px;height:14px}
+.cloudnote{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
 .item.ghosted{opacity:.55}
 .gbadge{display:inline-grid;place-items:center;min-width:15px;height:15px;padding:0 3px;border-radius:4px;font:700 10px/1 var(--f-mono);color:#fff}
 .g-M{background:#c98a1b}.g-A{background:#2f9e5b}.g-U{background:#3f8f6a}.g-C{background:var(--danger)}
@@ -976,9 +982,40 @@ function normalizeTyped(v){
 const S = {view:'grid', sort:{k:'name', d:1}, preview:innerWidth > 1080, hidden:false, tabs:[], tab:0, workspaces:[], wsName:"",
   sel:new Set(), anchor:null, focus:null, renaming:null, clip:null, places:[], drives:[], allDrives:[], pins:[], stars:{}, tags:{}, recent:[],
   raw:[], loading:false, error:null, limit:1500, cache:new Map(), sizes:new Map(), busy:null, typeBuf:'', typeT:0,
-  servers:[], grepOn:false, expanded:new Set(), tree:new Map(), treeLoading:new Set(), watching:undefined, ids:[], me:''};
-// Each pane keeps its own view (icons, details, columns); new panes start with the one chosen last.
-const newTab = (loc = PC, id = '', view = S.view) => ({loc, hist:[loc], i:0, q:'', id, view});
+  fviews:{}, servers:[], grepOn:false, expanded:new Set(), tree:new Map(), treeLoading:new Set(), watching:undefined, ids:[], me:''};
+// Each pane keeps its own view (icons, details, columns); new panes start with the one chosen last. A folder where
+// you picked a view gets that view again whenever it is opened (S.fviews, the last 300 folders).
+const fvKey = loc => lc(String(loc).replace(/(.)[\\/]+$/, '$1'));
+const folderView = loc => S.fviews[fvKey(loc)];
+function rememberView(loc, view){
+  const k = fvKey(loc); delete S.fviews[k]; S.fviews[k] = view;
+  const ks = Object.keys(S.fviews); if (ks.length > 300) ks.slice(0, ks.length - 300).forEach(x => delete S.fviews[x]);
+}
+const arrive = (pane, loc) => { pane.loc = loc; const v = folderView(loc); if (v) pane.view = v; };
+// Closed tabs, newest last, for Ctrl+Shift+T (this window only, until it closes).
+const CLOSED = [];
+function closeTabs(idx){
+  idx = [...new Set(idx)].filter(i => S.tabs[i]).sort((a, b) => a - b);
+  if (!idx.length || idx.length >= S.tabs.length) return;
+  const cur = S.tabs[S.tab];
+  idx.forEach(i => CLOSED.push({tab:S.tabs[i], at:i}));
+  CLOSED.splice(0, Math.max(0, CLOSED.length - 25));
+  S.tabs = S.tabs.filter((t, i) => !idx.includes(i));
+  const keep = S.tabs.indexOf(cur);
+  // The tab that had focus is gone: the one that took its place gets it (or the one before, at the end).
+  S.tab = keep >= 0 ? keep : Math.min(S.tabs.length - 1, Math.max(0, idx[0] - idx.filter(i => i < idx[0]).length));
+  persist();
+  if (keep < 0) refresh(); else render();
+}
+function reopenTab(){
+  const c = CLOSED.pop();
+  if (!c) return toast('There are no closed tabs to reopen.');
+  S.tabs.splice(Math.min(c.at, S.tabs.length), 0, c.tab);
+  S.tab = S.tabs.indexOf(c.tab);
+  const op = otherPane(); if (op) op.stale = true;
+  persist(); main.scrollTop = 0; refresh({back:true});
+}
+const newTab = (loc = PC, id = '', view = folderView(loc) || S.view) => ({loc, hist:[loc], i:0, q:'', id, view});
 // A tab holds one or two panes (split view). T() is the pane that has focus; everything that
 // works on "the current folder" works on that pane.
 const mkTab = (loc = PC, id = '') => ({panes:[newTab(loc, id)], active:0, split:null, ratio:0.5});
@@ -1076,7 +1113,7 @@ function removeIdentity(x){
     }});
 }
 let ITEMS = [], BY = new Map();
-const SET_DEFAULT = {theme:'system', density:'comfortable', singleClick:false, start:'last', showExt:true, thumbs:true, foldersFirst:true, confirmTrash:false, newTab:'current', trustCloud:true, showLibrary:true, showTags:true, copyMethod:'ask', verifyCopies:false, collapsed:[], sideTools:['versions', 'notes', 'compare']};
+const SET_DEFAULT = {theme:'system', density:'comfortable', singleClick:false, start:'last', showExt:true, thumbs:true, foldersFirst:true, confirmTrash:false, newTab:'current', trustCloud:true, showLibrary:true, showTags:true, copyMethod:'ask', verifyCopies:false, autoUpdate:true, updChecked:0, collapsed:[], sideTools:['versions', 'notes', 'compare']};
 let SET = {...SET_DEFAULT};
 function applySettings(){
   if (SET.theme === 'system') document.documentElement.removeAttribute('data-theme');
@@ -1087,7 +1124,7 @@ function applySettings(){
 function persist(){
   try {
     localStorage.setItem(KEY, JSON.stringify({settings:SET, view:S.view, sort:S.sort, preview:S.preview, hidden:S.hidden, pins:S.pins,
-      stars:S.stars, tags:S.tags, recent:S.recent.slice(0, 30), servers:S.servers, ...tabsState(), expanded:[...S.expanded].slice(0, 200), workspaces:S.workspaces, wsName:S.wsName}));
+      stars:S.stars, tags:S.tags, fviews:S.fviews, recent:S.recent.slice(0, 30), servers:S.servers, ...tabsState(), expanded:[...S.expanded].slice(0, 200), workspaces:S.workspaces, wsName:S.wsName}));
   } catch {}
 }
 // The open tabs (with split views, views and identities) as plain data, for saving and for workspaces.
@@ -1120,6 +1157,7 @@ function restore(){
     if (d.sort && d.sort.k) S.sort = d.sort;
     if (typeof d.preview === 'boolean') S.preview = d.preview;
     S.expanded = new Set(Array.isArray(d.expanded) ? d.expanded : []);
+    if (d.fviews && typeof d.fviews === 'object') S.fviews = Object.fromEntries(Object.entries(d.fviews).filter(([, v]) => ['grid','list','columns'].includes(v)));
     S.hidden = !!d.hidden; S.pins = d.pins || []; S.stars = d.stars || {}; S.tags = d.tags || {}; S.recent = d.recent || []; S.servers = Array.isArray(d.servers) ? d.servers.filter(x => typeof x === 'string') : [];
     S.workspaces = Array.isArray(d.workspaces) ? d.workspaces.filter(w => w && typeof w.name === 'string' && w.state) : [];
     S.wsName = typeof d.wsName === 'string' ? d.wsName : '';
@@ -1135,7 +1173,7 @@ function fmtSize(b){
   if (b < 1000) return b + ' B';
   const u = ['KB','MB','GB','TB']; let v = b / 1024, i = 0;
   while (v >= 1000 && i < u.length - 1){ v /= 1024; i++; }
-  return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)).replace(/\.?0+$/, '') + ' ' + u[i];
+  return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') + ' ' + u[i];
 }
 const tfmt = new Intl.DateTimeFormat(undefined, {hour:'2-digit', minute:'2-digit'});
 const yfmt = new Intl.DateTimeFormat(undefined, {year:'numeric', month:'short', day:'numeric'});
@@ -1298,6 +1336,7 @@ async function loadOther(){
   const t = S.tabs[S.tab], op = otherPane();
   if (!op) return;
   const my = ++otherTok;
+  if (!op.id && nameSame(op)){ op.stale = false; return nameKeep(); }
   let raw = [], er = null;
   try { raw = await listLoc(op.loc, op.q.trim(), op.id || ''); } catch (e){ er = String((e && e.message) || e); }
   if (my !== otherTok || S.tabs[S.tab] !== t || otherPane() !== op) return;
@@ -1339,7 +1378,7 @@ function activatePane(i){
 function navOther(loc){
   const op = otherPane(); if (!op) return;
   op.hist = op.hist.slice(0, op.i + 1); op.hist.push(loc); op.i = op.hist.length - 1;
-  op.loc = loc; op.q = ''; op.st = {...(op.st || {}), sel:new Set(), scroll:0};
+  arrive(op, loc); op.q = ''; op.st = {...(op.st || {}), sel:new Set(), scroll:0};
   persist(); renderPanes(); loadOther();
 }
 function openInOther(path){ if (otherPane()) navOther(path); else splitPane('v', path); }
@@ -1375,8 +1414,13 @@ function splitMenu(){
 let tok = 0;
 async function refresh(opt = {}){
   const t = T(), my = ++tok, loc = t.loc, q = t.q.trim();
-  S.loading = true;
   if (!opt.keep){ S.sel.clear(); S.focus = null; S.anchor = null; S.renaming = null; }
+  // Searching names in the open tab shows results along the way. Coming back to a search keeps what it found.
+  const names = TAURI && q && !S.grepOn && isPath(loc) && !isServer(loc) && !curId();
+  if (names && (opt.keep || opt.back) && !opt.again && nameSame(t)) return nameKeep(opt.quiet);
+  if (N && (N.t === t || N.t !== otherPane())) nameStop(true);
+  if (names){ if (G.job) grepStop(); return nameRun(t, loc, q, opt); }
+  S.loading = true;
   if (!opt.quiet) renderLoading();
   if (G.job && !(G.loc === loc && G.q === q && opt.keep && S.grepOn)) grepStop();
   if (q && S.grepOn && isPath(loc) && !isServer(loc)) return grepRun(t, loc, q, my, opt);
@@ -1384,7 +1428,8 @@ async function refresh(opt = {}){
   try { raw = await listLoc(loc, q); } catch (e){ err = String((e && e.message) || e); }
   if (my !== tok) return;
   raw.forEach(e => { if (!e.key) e.key = e.path; });
-  const sig = loc + '\n' + raw.map(e => e.key + '|' + e.size + '|' + e.modified + '|' + (e.hidden ? 1 : 0)).join('\n');
+  const sig = loc + '\n' + raw.map(e => e.key + '|' + e.size + '|' + e.modified + '|' + (e.hidden ? 1 : 0) + (e.cloud ? 'c' : '')).join('\n');
+  if (CLOUD_OK.size) raw.forEach(e => { if (!e.cloud) CLOUD_OK.delete(e.path); });
   const gitAfter = () => { if (T().loc === loc){ renderMain(); renderToolbar(); } };
   if (!err && !q){
     gitLoad(loc, gitAfter);
@@ -1392,7 +1437,11 @@ async function refresh(opt = {}){
     if (VIEW() === 'columns') chain(loc).slice(0, -1).forEach(p => gitLoad(p, gitAfter));
   }
   if (opt.quiet && opt.keep && !err && sig === S.rawSig){ S.loading = false; renderStatus(); renderNotice(); return; }
-  S.rawSig = sig;
+  const known = S.rawSig; S.rawSig = sig;
+  if (opt.quiet && opt.keep && !err && !S.error && !q && known && known.startsWith(loc + '\n') && VIEW() !== 'columns'){
+    const ch = onlySizesChanged(S.raw, raw);
+    if (ch){ S.loading = false; showSizes(ch); renderNotice(); return; }
+  }
   if (isPath(loc) && !q && !err && S.tree.has(lc(loc))) S.tree.set(lc(loc), treeSort(raw.filter(e => e.dir && visibleEntry(e))));
   const watchPath = isPath(loc) && !q && !err && !curId() ? loc : null;
   if (watchPath !== S.watching){ S.watching = watchPath; invoke('watch_dir', {path:watchPath}).catch(() => {}); }
@@ -1611,6 +1660,7 @@ function renderNotice(){
   let html = '';
   if (S.busy) html = `<span class="spin"></span><span>${esc(S.busy)}</span>`;
   else if (G.loc && t.q && G.q === t.q.trim() && samePath(G.loc, t.loc)) html = grepNotice();
+  else if (N && N.raw === S.raw && nameSame(t)) html = nameNotice();
   else if (S.loading && t.q) html = `<span class="spin"></span><span>Searching ${esc(displayName(t.loc))} and its subfolders…</span>`;
   else if (S.loading) html = `<span class="spin"></span><span>Loading…</span>`;
   else if (SNAP.o && SNAP.loc === t.loc && !t.q) html = snapNotice();
@@ -1652,7 +1702,10 @@ async function gitLoad(loc, after){
   if (GIT.size > 40) GIT.delete(GIT.keys().next().value);
   after();
 }
-const badges = e => gitBadge(e) + (S.stars[e.path] ? `<span class="star-badge">${ic('star')}</span>` : '') + tagsOf(e.path).map(tagDot).join('');
+// Only in the cloud (OneDrive, iCloud…): reading the file downloads it, so previews wait until you ask.
+const CLOUD_OK = new Set();
+const inCloud = e => !!e.cloud && !CLOUD_OK.has(e.path);
+const badges = e => gitBadge(e) + (e.cloud ? `<span class="cloud-badge" title="Only in the cloud. Opening it downloads it.">${ic('cloud')}</span>` : '') + (S.stars[e.path] ? `<span class="star-badge">${ic('star')}</span>` : '') + tagsOf(e.path).map(tagDot).join('');
 
 function renderMain(){
   const t = T();
@@ -1663,25 +1716,88 @@ function renderMain(){
   if (t.loc === PC && !t.q) return renderPC();
   if (useCols) return renderColumns();
   if (!ITEMS.length){ if (S.loading){ main.innerHTML = ''; return; } return renderEmpty(); }
-  const shown = ITEMS.slice(0, S.limit);
-  const more = ITEMS.length > shown.length ? `<div class="more"><button class="btn sm" data-act="more">Show all ${ITEMS.length.toLocaleString()} items</button></div>` : '';
+  // Big folders draw only the rows on screen (rows of one height only, so not content search results with a line).
+  const uniform = ITEMS.every(e => e.line === undefined) || ITEMS.every(e => e.line !== undefined);
+  const virt = ITEMS.length > VMIN && uniform, keep = main.scrollTop;
+  V = null;
+  const shown = virt ? [] : ITEMS.slice(0, S.limit);
+  const more = !virt && ITEMS.length > shown.length ? `<div class="more"><button class="btn sm" data-act="more">Show all ${ITEMS.length.toLocaleString()} items</button></div>` : '';
+  let one;
   if (VIEW() === 'grid'){
-    main.innerHTML = `<div class="grid" role="listbox" aria-multiselectable="true">${shown.map(e =>
-      `<div ${itemAttrs(e, 'tile')}><div class="thumb">${glyph(e, true)}</div><div class="nm">${nameHTML(e)}</div><div class="meta mono">${e.dir ? '' : fmtSize(e.size)}</div><div class="badges">${badges(e)}</div></div>`).join('')}</div>${more}`;
+    one = e => `<div ${itemAttrs(e, 'tile')}><div class="thumb">${glyph(e, true)}</div><div class="nm">${nameHTML(e)}</div><div class="meta mono" data-lv="size">${e.dir ? '' : fmtSize(e.size)}</div><div class="badges">${badges(e)}</div></div>`;
+    main.innerHTML = `<div class="grid" role="listbox" aria-multiselectable="true">${shown.map(one).join('')}</div>${more}`;
   } else {
     const where = !!t.q || [STARRED, RECENT, TRASH].includes(t.loc) || t.loc.startsWith('::tag:');
     const sh = (k, label, right) => `<button class="${S.sort.k === k ? 'on' : ''}" data-act="sort" data-arg="${k}" ${right ? 'style="margin-left:auto"' : ''}>${label}${S.sort.k === k ? ic(S.sort.d > 0 ? 'up' : 'down') : ''}</button>`;
     const trash = t.loc === TRASH;
     main.innerHTML = `<div class="list${where ? ' wide' : ''}" role="listbox" aria-multiselectable="true">
       <div class="lrow lhead">${sh('name', 'Name')}<span class="c-a">${where ? (trash ? 'Original location' : 'Folder') : sh('kind', 'Type')}</span><span class="c-b">${sh('modified', trash ? 'Deleted' : 'Modified')}</span><span style="display:flex">${trash ? '' : sh('size', 'Size', 1)}</span><span></span></div>
-      ${shown.map(e => `<div ${itemAttrs(e, e.line !== undefined ? 'lrow has-snip' : 'lrow')}>
+      ${shown.map(one = e => `<div ${itemAttrs(e, e.line !== undefined ? 'lrow has-snip' : 'lrow')}>
         <div class="lname"><span class="sg">${glyph(e)}</span><span class="tx">${nameHTML(e)}${e.line !== undefined ? `<span class="snip" title="${esc(e.line)}">${e.lineNo}: ${hl(e.line, t.q)}${e.count > 1 ? ` · ${plural(e.count, 'matching line')}` : ''}</span>` : ''}</span></div>
         <span class="lcell c-a" title="${esc(where ? (e.original || parentOf(e.path) || '') : '')}">${esc(where ? (e.original || parentOf(e.path) || '') : KIND_LABEL[kindOf(e)])}</span>
-        <span class="lcell c-b">${fmtRel(e.modified)}</span>
-        <span class="lcell r">${e.dir || trash ? '' : fmtSize(e.size)}</span>
+        <span class="lcell c-b" data-lv="rel">${fmtRel(e.modified)}</span>
+        <span class="lcell r" data-lv="size">${e.dir || trash ? '' : fmtSize(e.size)}</span>
         <span class="ltags">${badges(e)}</span></div>`).join('')}</div>${more}`;
   }
+  if (virt) vStart(main.querySelector('.grid, .list'), one, keep);
   afterMainRender();
+}
+
+/* ---------- Only the rows on screen ---------- */
+// A folder with more than VMIN items gets only the rows that are on screen (and a few around them) as elements; the
+// rest is room above and below (padding), so the scroll bar, Home and End work as if everything were there.
+const VMIN = 500, VPROBE = 60, VOVER = 6;
+let V = null, vRaf = 0;
+// Measures the rows from the first few items: how many fit side by side, and how far one row is below the other.
+function vStart(cont, one, keep){
+  const head = cont.querySelector('.lhead'), cs = getComputedStyle(cont);
+  cont.style.paddingTop = cont.style.paddingBottom = '';
+  const html = ITEMS.slice(0, VPROBE).map(one).join('');
+  if (head) head.insertAdjacentHTML('afterend', html); else cont.innerHTML = html;
+  const els = cont.querySelectorAll('.item'), top = el => el.getBoundingClientRect().top;
+  let cols = 1;
+  while (cols < els.length && Math.abs(top(els[cols]) - top(els[0])) < 1) cols++;
+  const pitch = cols < els.length ? top(els[cols]) - top(els[0]) : 0;
+  if (!(pitch > 0)){
+    // Nothing to measure (the window is hidden or very narrow): the old way, with "Show all".
+    V = null;
+    cont.insertAdjacentHTML('beforeend', ITEMS.slice(VPROBE, S.limit).map(one).join(''));
+    if (ITEMS.length > S.limit) cont.insertAdjacentHTML('afterend', `<div class="more"><button class="btn sm" data-act="more">Show all ${ITEMS.length.toLocaleString()} items</button></div>`);
+    return;
+  }
+  V = {cont, one, head, cols, pitch, origin:top(els[0]) - main.getBoundingClientRect().top + main.scrollTop,
+    padT:parseFloat(cs.paddingTop) || 0, padB:parseFloat(cs.paddingBottom) || 0, r0:-1, r1:-1, width:main.clientWidth};
+  vDraw(true);
+  main.scrollTop = keep;
+  vDraw(true);
+}
+function vDraw(force){
+  if (!V || !V.cont.isConnected || (S.renaming && !force)) return;
+  const rows = Math.ceil(ITEMS.length / V.cols), y = main.scrollTop - V.origin, h = main.clientHeight || 800;
+  const r0 = Math.max(0, Math.min(rows, Math.floor(y / V.pitch) - VOVER)), r1 = Math.max(r0, Math.min(rows, Math.ceil((y + h) / V.pitch) + VOVER));
+  if (!force && r0 === V.r0 && r1 === V.r1) return;
+  V.r0 = r0; V.r1 = r1;
+  const html = ITEMS.slice(r0 * V.cols, r1 * V.cols).map(V.one).join('');
+  V.cont.style.paddingTop = V.padT + r0 * V.pitch + 'px';
+  V.cont.style.paddingBottom = V.padB + (rows - r1) * V.pitch + 'px';
+  if (V.head){ while (V.head.nextSibling) V.head.nextSibling.remove(); V.head.insertAdjacentHTML('afterend', html); }
+  else V.cont.innerHTML = html;
+}
+main.addEventListener('scroll', () => { if (V && !vRaf) vRaf = requestAnimationFrame(() => { vRaf = 0; vDraw(); }); }, {passive:true});
+// A wider or narrower window fits a different number of tiles in a row.
+new ResizeObserver(() => { if (V && !S.renaming && main.clientWidth !== V.width && V.cont.isConnected) vStart(V.cont, V.one, main.scrollTop); }).observe(main);
+// Scrolls an item into view, also one that isn't drawn yet.
+function reveal(key){
+  if (!key) return;
+  const find = () => main.querySelector(`.item[data-key="${CSS.escape(key)}"]`);
+  let el = find();
+  if (!el && V){
+    const i = ITEMS.findIndex(x => x.key === key); if (i < 0) return;
+    const y = V.origin + Math.floor(i / V.cols) * V.pitch;
+    main.scrollTop = y < main.scrollTop ? y : y + V.pitch - main.clientHeight;
+    vDraw(); el = find();
+  }
+  if (el) el.scrollIntoView({block:'nearest'});
 }
 function renderPC(){
   const places = ITEMS.filter(e => e.place), drives = ITEMS.filter(e => e.drive);
@@ -1715,7 +1831,7 @@ function renderColumns(){
 function renderEmpty(){
   const t = T(); let h, p, actions = '', icon = 'folder';
   if (S.error){ icon = 'x'; h = 'Can’t open this location'; p = esc(S.error); actions = `<button class="btn sm" data-act="refresh">${ic('refresh')}Try again</button>${isPath(t.loc) && parentOf(t.loc) ? `<button class="btn sm" data-act="up">${ic('up')}Go up</button>` : ''}`; }
-  else if (t.q){ icon = 'search'; h = 'No matches'; p = isPath(t.loc) ? `No file or folder names in ${esc(displayName(t.loc))} contain “${esc(t.q)}”.` : `Nothing here matches “${esc(t.q)}”.`; actions = `<button class="btn sm" data-act="clear-search">Clear search</button>`; }
+  else if (t.q){ icon = 'search'; h = 'No matches'; p = isPath(t.loc) && N && N.stopped && N.raw === S.raw ? `Nothing found before the search of ${esc(displayName(t.loc))} was stopped.` : isPath(t.loc) ? `No file or folder names in ${esc(displayName(t.loc))} contain “${esc(t.q)}”.` : `Nothing here matches “${esc(t.q)}”.`; actions = `<button class="btn sm" data-act="clear-search">Clear search</button>`; }
   else if (t.loc === TRASH){ icon = 'trash'; h = 'The Recycle Bin is empty'; p = 'Files you delete go here until you empty the Recycle Bin.'; }
   else if (t.loc === STARRED){ icon = 'star'; h = 'Nothing starred yet'; p = 'Star files and folders you return to often. Select one and press S.'; }
   else if (t.loc === RECENT){ icon = 'clock'; h = 'No recent folders'; p = 'Folders you open show up here.'; }
@@ -1738,7 +1854,7 @@ function afterMainRender(){
     r.addEventListener('blur', () => commitRename());
     ['mousedown', 'click', 'dblclick'].forEach(n => r.addEventListener(n, ev => ev.stopPropagation()));
   }
-  if (S.focus){ const el = main.querySelector(`[data-key="${CSS.escape(S.focus)}"]`); if (el) el.scrollIntoView({block:'nearest'}); }
+  reveal(S.focus);
 }
 
 /* ---------- Inspector ---------- */
@@ -1782,18 +1898,20 @@ function renderPreview(){
   else if (k === 'video' && VID_OK.has(x)) stage = `<div class="pv-stage"><video src="${esc(src)}" controls playsinline preload="metadata"></video></div>`;
   else if (k === 'audio' && AUD_OK.has(x)) stage = `<div class="pv-stage" style="min-height:0">${glyph(e)}<audio src="${esc(src)}" controls preload="metadata" style="margin-top:12px"></audio></div>`;
   else if (k === 'pdf') stage = `<div class="pv-stage pdf"><iframe src="${esc(src)}" title="Preview of ${esc(e.name)}"></iframe></div>`;
-  const textLike = ['text','code'].includes(k) || ['csv','tsv'].includes(x) || (!x && e.size < 256 * KB);
+  const cloud = inCloud(e);
+  if (cloud) stage = `<div class="pv-stage" style="flex:none">${THUMB_KINDS.has(k) && k !== 'app' ? withThumb(e, withThumb(e, pageGlyph(e, k), 256, true), 512, false, k) : withThumb(e, pageGlyph(e, k), 256, true)}</div><div class="cloudnote"><div class="thint">This file is only in the cloud.</div><button class="btn sm" data-act="cloud-fetch" data-arg="${esc(e.path)}">${ic('cloud')}Download and preview (${fmtSize(e.size)})</button></div>`;
+  const textLike = !cloud && (['text','code'].includes(k) || ['csv','tsv'].includes(x) || (!x && e.size < 256 * KB));
   if (textLike && e.size > 0) stage = `<pre class="textpv" id="textpv">Loading preview…</pre>`;
   pv.innerHTML = head + `<div class="pv-body">
     ${stage}
-    <div><h2 class="pv-name">${esc(e.name)}</h2><div class="pv-kind">${KIND_LABEL[k]} · <span class="mono">${fmtSize(e.size)}</span></div></div>
+    <div><h2 class="pv-name">${esc(e.name)}</h2><div class="pv-kind">${KIND_LABEL[k]} · <span class="mono" data-lv="size">${fmtSize(e.size)}</span></div></div>
     <div class="pv-actions"><button class="btn sm primary" data-act="open-sel">${ic('open')}Open</button><button class="btn sm" data-act="star-sel">${ic('star')}${S.stars[e.path] ? 'Unstar' : 'Star'}</button><button class="btn sm" data-act="rename">${ic('pencil')}Rename</button><button class="btn sm" data-act="trash-sel">${ic('trash')}Delete</button></div>
     ${tagPicker([e])}
     <div class="pv-sec"><div class="slabel">Details</div><dl class="dl">
       <dt>Type</dt><dd>${KIND_LABEL[k]}${x ? ` <span class="mono" style="color:var(--fg3)">.${esc(x)}</span>` : ''}</dd>
-      <dt>Size</dt><dd class="mono">${fmtSize(e.size)} <span style="color:var(--fg3)">(${(e.size || 0).toLocaleString()} bytes)</span></dd>
+      <dt>Size</dt><dd class="mono"><span data-lv="size">${fmtSize(e.size)}</span> <span style="color:var(--fg3)" data-lv="bytes">(${(e.size || 0).toLocaleString()} bytes)</span></dd>
       <dt>Location</dt><dd><a data-loc="${esc(parentOf(e.path) || '')}">${esc(parentOf(e.path) || '')}</a></dd>
-      <dt>Modified</dt><dd>${e.modified ? ffmt.format(new Date(e.modified)) : '—'}</dd>
+      <dt>Modified</dt><dd data-lv="mod">${e.modified ? ffmt.format(new Date(e.modified)) : '—'}</dd>
       <dt>Created</dt><dd>${e.created ? ffmt.format(new Date(e.created)) : '—'}</dd>
       ${attrText(e)}
     </dl></div></div>`;
@@ -1829,7 +1947,7 @@ function folderInfo(e, isCurrent){
       <dt>Path</dt><dd>${esc(e.path)}</dd>
       ${inside}
       ${sz ? `<dt>Size</dt><dd>${sz === 'busy' ? 'Calculating…' : `<span class="mono">${fmtSize(sz.size)}</span> in ${plural(sz.files, 'file')}, ${plural(sz.folders, 'folder')}${sz.partial ? ' <span style="color:var(--fg3)">(some folders couldn’t be read)</span>' : ''}`}</dd>` : ''}
-      ${e.modified ? `<dt>Modified</dt><dd>${ffmt.format(new Date(e.modified))}</dd>` : ''}
+      ${e.modified ? `<dt>Modified</dt><dd data-lv="mod">${ffmt.format(new Date(e.modified))}</dd>` : ''}
       ${e.created ? `<dt>Created</dt><dd>${ffmt.format(new Date(e.created))}</dd>` : ''}
       ${attrText(e)}
     </dl></div>`;
@@ -1845,7 +1963,7 @@ function renderStatus(){
   const sel = [...S.sel].map(k => BY.get(k)).filter(Boolean);
   const selSize = sel.reduce((a, e) => a + (e.dir ? 0 : (e.size || 0)), 0);
   const hid = isPath(T().loc) ? S.raw.length - ITEMS.length : 0;
-  $('#status').innerHTML = `<span>${S.loading ? 'Loading…' : plural(ITEMS.length, 'item')}</span>${hid > 0 && !S.loading ? `<span>${plural(hid, 'hidden item')}</span>` : ''}${sel.length ? `<span><b>${sel.length} selected</b>${selSize ? ` · <span class="mono">${fmtSize(selSize)}</span>` : ''}</span>` : ''}${S.clip ? `<span>${plural(S.clip.paths.length, 'item')} ${S.clip.mode === 'cut' ? 'cut' : 'copied'}</span>` : ''}<span class="grow"></span><span><kbd>Ctrl+K</kbd> Go to anything</span>`;
+  $('#status').innerHTML = `<span>${S.loading && !(N && N.raw === S.raw && ITEMS.length) ? 'Loading…' : plural(ITEMS.length, 'item')}</span>${hid > 0 && !S.loading ? `<span>${plural(hid, 'hidden item')}</span>` : ''}${sel.length ? `<span><b>${sel.length.toLocaleString()} selected</b>${selSize ? ` · <span class="mono">${fmtSize(selSize)}</span>` : ''}</span>` : ''}${S.clip ? `<span>${plural(S.clip.paths.length, 'item')} ${S.clip.mode === 'cut' ? 'cut' : 'copied'}</span>` : ''}<span class="grow"></span><span><kbd>Ctrl+K</kbd> Go to anything</span>`;
 }
 
 /* ---------- Navigation ---------- */
@@ -1860,7 +1978,7 @@ function go(loc, opt = {}){
   if (isPath(loc) && isPath(t.loc) && samePath(t.loc, loc) && !t.q && !opt.force) return;
   if (loc === t.loc && !t.q && !opt.force) return;
   t.hist = t.hist.slice(0, t.i + 1); t.hist.push(loc); t.i++;
-  t.loc = loc; t.q = '';
+  arrive(t, loc); t.q = '';
   editingPath = false; app.classList.remove('side-open');
   track(loc); persist();
   main.scrollTop = 0;
@@ -1870,7 +1988,7 @@ function histStep(d){
   const t = T(); const j = t.i + d;
   if (j < 0 || j >= t.hist.length) return;
   const from = t.loc;
-  t.i = j; t.loc = t.hist[j]; t.q = '';
+  t.i = j; arrive(t, t.hist[j]); t.q = '';
   persist(); main.scrollTop = 0;
   refresh().then(() => { if (d < 0 && isPath(from) && isPath(t.loc)) { const k = [...BY.keys()].find(k => samePath(k, from)); if (k) selectKeys([k]); } });
 }
@@ -1892,7 +2010,7 @@ function renderSel(){
     const k = el.dataset.key, on = S.sel.has(k);
     el.classList.toggle('sel', on); el.classList.toggle('focus', S.focus === k); el.setAttribute('aria-selected', on);
   }
-  if (S.focus){ const el = main.querySelector(`[data-key="${CSS.escape(S.focus)}"]`); if (el) el.scrollIntoView({block:'nearest'}); }
+  reveal(S.focus);
   renderPreview(); renderStatus();
 }
 function selected(){ return [...S.sel].map(k => BY.get(k)).filter(Boolean); }
@@ -1969,10 +2087,11 @@ async function commitRename(){
 function remap(oldP, newP){
   const fix = p => samePath(p, oldP) ? newP : (isInside(p, oldP) ? newP + p.slice(oldP.replace(/[\\/]+$/, '').length) : p);
   const mapObj = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [fix(k), v]));
-  S.stars = mapObj(S.stars); S.tags = mapObj(S.tags);
+  S.stars = mapObj(S.stars); S.tags = mapObj(S.tags); S.fviews = Object.fromEntries(Object.entries(S.fviews).map(([k, v]) => [fvKey(fix(k)), v]));
   S.pins = S.pins.map(fix); S.recent = S.recent.map(fix);
   allPanes().forEach(t => { if (isPath(t.loc)) t.loc = fix(t.loc); t.hist = t.hist.map(h => isPath(h) ? fix(h) : h); });
   if (S.clip) S.clip.paths = S.clip.paths.map(fix);
+  if (N) for (const e of [...N.all.values()]){ const np = fix(e.path); if (np !== e.path) N.all.set(lc(np), {...e, path:np, key:np, name:baseName(np)}); }
   S.cache.clear();
   persist();
 }
@@ -1984,21 +2103,36 @@ async function trashSel(confirmed){
     return modal({title: es.length === 1 ? `Move “${es[0].name}” to the Recycle Bin?` : `Move ${es.length} items to the Recycle Bin?`,
       body:'You can restore them from the Recycle Bin later.', confirm:'Move to Recycle Bin', run:() => trashSel(true)});
   }
-  try {
-    await busy(`Moving ${plural(es.length, 'item')} to the Recycle Bin…`, () => invoke('trash_items', {paths:es.map(e => e.path)}));
-    recordTrash(es.map(e => e.path));
-    toast(es.length === 1 ? `Moved “${es[0].name}” to the Recycle Bin` : `Moved ${es.length} items to the Recycle Bin`);
-  } catch (e){
-    // The Recycle Bin can't take very long paths, names ending in a dot or space, or locked files.
-    S.cache.clear(); refresh({keep:true});
-    let still = [];
-    try { still = (await invoke('stat_many', {paths:es.map(x => x.path)})).map(x => x.path); } catch {}
-    const left = es.filter(x => still.some(p => samePath(p, x.path)));
-    if (!left.length) return;
-    return modal({title:'The Recycle Bin can’t take this', body:`${String((e && e.message) || e)}\n\nDelete ${left.length === 1 ? `“${left[0].name}”` : plural(left.length, 'item')} permanently instead? This can’t be undone.`,
-      confirm:'Delete permanently', danger:true, run:() => forceDelete(left.map(x => x.path))});
-  }
+  return trashPaths(es.map(e => e.path));
+}
+async function trashPaths(paths){
+  let left;
+  try { left = await busy(`Moving ${plural(paths.length, 'item')} to the Recycle Bin…`, () => invoke('trash_try', {paths})); }
+  catch (e){ err(e); S.cache.clear(); return refresh({keep:true}); }
+  const gone = paths.filter(p => !left.some(l => samePath(l.path, p)));
+  recordTrash(gone);
   S.cache.clear(); refresh({keep:true});
+  if (gone.length) toast(gone.length === 1 ? `Moved “${baseName(gone[0])}” to the Recycle Bin` : `Moved ${gone.length} items to the Recycle Bin`);
+  if (!left.length) return;
+  // Open in a program: the way out is closing it there, so deleting for good isn't offered.
+  if (left.some(l => l.inUse)) return showStayed({title: left.length === 1 ? `“${baseName(left[0].path)}” is in use` : 'Some items are in use', gone:gone.length, did:'moved',
+    items: left.map(l => ({path:l.path, reason:(l.inUse && !samePath(l.file, l.path) ? `“${baseName(l.file)}” inside: ` : '') + l.reason, inUse:l.inUse, file:l.file})), again:() => trashPaths(left.map(l => l.path))});
+  const why = [...new Set(left.map(l => l.reason))];
+  modal({title:'The Recycle Bin can’t take this', body:`${why.length === 1 ? why[0] : left.slice(0, 5).map(l => `${baseName(l.path)}: ${l.reason}`).join('\n')}\n\nDelete ${left.length === 1 ? `“${baseName(left[0].path)}”` : plural(left.length, 'item')} permanently instead? This can’t be undone.`,
+    confirm:'Delete permanently', danger:true, run:() => forceDelete(left.map(l => l.path))});
+}
+// What couldn't be moved or deleted, why, and which program has it open.
+function showStayed({title, gone, did, items, again}){
+  const w = toolWindow(title, 'lock', `
+    <p class="thint" style="margin:0">${gone ? `${plural(gone, 'item')} ${did}. Still there:` : 'Close the program that has it open, then try again.'}</p>
+    <div class="zlist" style="max-height:320px">${items.slice(0, 200).map((f, i) => `<div style="display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line)">
+      <span style="flex:1;min-width:0"><span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(f.path)}">${esc(baseName(f.path) || f.path)}</span><span class="thint" data-fdwhy="${i}">${esc(f.reason)}</span></span>
+      ${f.inUse ? `<button class="btn sm" data-fdwho="${i}">${ic('lock')}Who is using this?</button>` : ''}</div>`).join('')}${items.length > 200 ? `<div class="thint" style="padding:7px 10px">…and ${items.length - 200} more</div>` : ''}</div>
+    <div class="trow"><button class="btn primary" id="fdAgain">Try again</button>${gone ? '<span class="thint">Close the program that has a file open, then try again.</span>' : ''}</div>`);
+  w.addEventListener('click', e => { const b = e.target.closest('[data-fdwho]'); if (b) openTool('locks', {path:items[+b.dataset.fdwho].file}); });
+  w.querySelector('#fdAgain').onclick = () => { closeModal(); again(); };
+  w.querySelector('#fdAgain').focus();
+  return w;
 }
 function deleteForever(){
   const es = selected().filter(e => !e.drive && !e.place);
@@ -2027,14 +2161,10 @@ async function forceDelete(paths){
   if (gone.length) recordPermanent(gone);
   S.cache.clear(); refresh({keep:true});
   if (!fails.length) return toast(paths.length === 1 ? `Deleted “${baseName(paths[0])}”` : `Deleted ${plural(paths.length, 'item')}`);
-  const w = toolWindow('Some items couldn’t be deleted', 'trash', `
-    <p class="thint" style="margin:0">${gone.length ? `${plural(gone.length, 'item')} deleted. ` : ''}These are still there:</p>
-    <div class="zlist" style="max-height:320px">${fails.slice(0, 200).map((f, i) => `<div style="display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line)">
-      <span style="flex:1;min-width:0"><span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(f.path)}">${esc(baseName(f.path) || f.path)}</span><span class="thint">${esc(f.reason)}</span></span>
-      ${f.locked ? `<button class="btn sm" data-fdwho="${i}">${ic('lock')}Who is using this?</button>` : ''}</div>`).join('')}${fails.length > 200 ? `<div class="thint" style="padding:7px 10px">…and ${fails.length - 200} more</div>` : ''}</div>
-    <div class="trow"><button class="btn primary" id="fdAgain">Try again</button><span class="thint">Close the program that has a file open, then try again.</span></div>`);
-  w.addEventListener('click', e => { const b = e.target.closest('[data-fdwho]'); if (b) openTool('locks', {path:fails[+b.dataset.fdwho].path}); });
-  w.querySelector('#fdAgain').onclick = () => { closeModal(); forceDelete(paths.filter(p => !gone.includes(p))); };
+  const w = showStayed({title:'Some items couldn’t be deleted', gone:gone.length, did:'deleted', items:fails.map(f => ({path:f.path, reason:f.reason, inUse:f.locked, file:f.path})), again:() => forceDelete(paths.filter(p => !gone.includes(p)))});
+  // The names of the programs follow a moment later.
+  const open = fails.slice(0, 20).map((f, i) => ({f, i})).filter(x => x.f.locked);
+  if (open.length) invoke('programs_using', {paths:open.map(x => x.f.path)}).then(names => open.forEach((x, n) => { const el = w.querySelector(`[data-fdwhy="${x.i}"]`); if (el && names[n].length) el.textContent = `Open in ${names[n].join(', ')}.`; })).catch(() => {});
 }
 async function restoreSel(){
   const es = selected().filter(e => e.trashId); if (!es.length) return;
@@ -2444,7 +2574,7 @@ function buildBgMenu(dest, clip, sh){
   if (dest && zipLoc(dest)) return tidy([
     {label:'Extract everything here to…', icon:'download', disabled:!ITEMS.length, run:() => extractToPicked(ITEMS.map(e => e.path))},
     {label:'Select all', icon:'check', kbd:MOD + 'A', disabled:!ITEMS.length, run:() => selectKeys(ITEMS.map(e => e.key))},
-    {label:'Refresh', icon:'refresh', kbd:'F5', run:() => refresh({keep:true})}, '-',
+    {label:'Refresh', icon:'refresh', kbd:'F5', run:() => refresh({keep:true, again:true})}, '-',
     {label:'Show the ZIP in its folder', icon:'folder', run:() => go(parentOf(zipFileOf(dest)), {select:zipFileOf(dest)})},
     {label:'Copy path', icon:'link', run:() => copyText(dest, 'Path copied')}]);
   const g = classify(sh);
@@ -2458,7 +2588,7 @@ function buildBgMenu(dest, clip, sh){
       {label:clip ? `Paste ${plural(clip.paths.length, 'item')}` : 'Paste', icon:'paste', kbd:MOD + 'V', disabled:!clip, run:paste});
   }
   items.push({label:'Select all', icon:'check', kbd:MOD + 'A', disabled:!ITEMS.length, run:() => selectKeys(ITEMS.map(e => e.key))},
-    {label:'Refresh', icon:'refresh', kbd:'F5', run:() => refresh({keep:true})},
+    {label:'Refresh', icon:'refresh', kbd:'F5', run:() => refresh({keep:true, again:true})},
     {label:S.hidden ? 'Hide hidden items' : 'Show hidden items', icon:'eye', kbd:'Ctrl+H', run:() => act('hidden')}, '-');
   if (dest){
     items.push(...termItems(dest), {label:'Open in File Explorer', icon:'folder', run:() => invoke('open_in_explorer', {path:dest}).catch(err)});
@@ -2480,7 +2610,9 @@ function fetchShell(paths, bg){
   const key = shellKey(paths, bg);
   if (shellLast && shellLast.key === key && Date.now() - shellLast.t < 20000) return Promise.resolve(shellLast.list);
   if (shellReq && shellReq.key === key) return shellReq.promise;
-  const promise = invoke('shell_menu', {paths, background:bg}).then(list => { shellLast = {key, list, t:Date.now()}; return list; }).catch(() => null);
+  const promise = invoke('shell_menu', {paths, background:bg}).then(list => { shellLast = {key, list, t:Date.now()}; return list; })
+    // Not remembered, so the next right-click asks again. {failed} puts a line in the menu about what is missing.
+    .catch(e => { if (shellReq && shellReq.key === key) shellReq = null; return /answering/.test(String(e)) ? {failed:true} : null; });
   shellReq = {key, promise};
   return promise;
 }
@@ -2490,10 +2622,11 @@ async function openMerged(x, y, build, promise){
   const my = ++menuSeq;
   const first = await Promise.race([promise, pause(500)]);
   if (my !== menuSeq) return;
-  showMenu(x, y, build(first || null));
+  const menu = sh => sh && sh.failed ? [...build(null), '-', {label:'Another program’s items aren’t answering', icon:'box', disabled:true}] : build(sh || null);
+  showMenu(x, y, menu(first));
   if (first === undefined){
     const late = await promise;
-    if (late && my === menuSeq && menus.length === 1) showMenu(x, y, build(late));
+    if (late && !late.failed && my === menuSeq && menus.length === 1) showMenu(x, y, menu(late));
   }
 }
 function itemMenu(x, y){
@@ -2503,7 +2636,7 @@ function itemMenu(x, y){
 }
 async function bgMenu(x, y){
   const t = T(), dest = curFolder();
-  if (t.loc === TRASH){ ++menuSeq; return showMenu(x, y, [{label:'Refresh', icon:'refresh', kbd:'F5', run:() => refresh({keep:true})}, '-', {label:'Empty Recycle Bin', icon:'trash', danger:true, run:emptyTrash}]); }
+  if (t.loc === TRASH){ ++menuSeq; return showMenu(x, y, [{label:'Refresh', icon:'refresh', kbd:'F5', run:() => refresh({keep:true, again:true})}, '-', {label:'Empty Recycle Bin', icon:'trash', danger:true, run:emptyTrash}]); }
   const shell = fetchShell(dest ? [dest] : [], true);
   const clip = dest ? await readClip() : null;
   openMerged(x, y, sh => buildBgMenu(dest, clip, sh), shell);
@@ -2586,8 +2719,8 @@ function settingsSections(){
     {id:'deleting', label:'Deleting', icon:'trash', desc:'What happens when you delete.', rows:[
       r('Ask before moving to the Recycle Bin', 'Permanent deletes always ask.', sw(SET.confirmTrash, 'data-toggle="confirmTrash"'), 'confirm delete recycle bin'),
     ]},
-    {id:'default', label:'Default file manager', icon:'pc', desc:'Let Files open folders instead of File Explorer.', rows:[
-      r('Open folders in Files', 'Double-clicking a folder or drive, and Win+E, open Files. Control Panel and other special places still open in File Explorer. Turning this off puts File Explorer back exactly as it was.', S.dfm ? sw(S.dfm.enabled, 'data-dfm="1"') : '<span class="thint">Checking…</span>', 'default explorer stifinder replace win+e open folders'),
+    {id:'default', label:'Default file manager', icon:'pc', desc:'Make Files your File Explorer.', rows:[
+      r('Use Files instead of File Explorer', 'Opening File Explorer (taskbar, Start, Win+E), This PC and Home, and double-clicking a folder or drive, all open Files. Control Panel, the Recycle Bin and other special places still open in File Explorer. Turning this off puts File Explorer back exactly as it was.', S.dfm ? sw(S.dfm.enabled, 'data-dfm="1"') : '<span class="thint">Checking…</span>', 'default explorer stifinder replace win+e open folders'),
       ...(S.dfm && S.dfm.otherExe ? [r('Folders open another copy of Files', esc(S.dfm.otherExe), `<button class="btn sm" data-dfmfix="1">Use this copy</button>`, 'path exe')] : []),
     ]},
     {id:'copying', label:'Copy and move', icon:'copy', desc:'How Files copies and moves files and folders.', rows:[
@@ -2606,14 +2739,16 @@ function settingsSections(){
     ]},
     {id:'keys', label:'Keyboard shortcuts', icon:'cmd', desc:'Everything you can do from the keyboard.', keys:[
       ['Ctrl+K', 'Go to anything'], ['Ctrl+L', 'Type a path'], ['Ctrl+F', 'Search this folder and its subfolders'],
-      ['Ctrl+T / Ctrl+W', 'New tab / close tab'], ['Ctrl+Tab', 'Next tab'], ['Ctrl+N', 'New window'],
+      ['Ctrl+T / Ctrl+W', 'New tab / close tab'], ['Ctrl+Shift+T', 'Reopen closed tab'], ['Ctrl+Tab', 'Next tab'], ['Ctrl+N', 'New window'],
       ['Ctrl+Shift+S', 'Split the view into two panes, or close the other pane'], ['Tab / F6', 'Switch between the two panes'], ['F7 / F8', 'Copy / move the selection to the other pane'],
       ['Alt+Left / Alt+Right', 'Back / forward'], ['Alt+Up', 'Up one folder'], ['Enter', 'Open'], ['Alt+Enter', 'Properties'],
       ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copy, cut, paste'], ['Ctrl+D', 'Duplicate'], ['F2', 'Rename'], ['Ctrl+Shift+N', 'New folder'],
       ['Del / Shift+Del', 'Recycle Bin / delete permanently'], ['Ctrl+H', 'Show or hide hidden items'], ['Ctrl+1 / 2 / 3', 'Icons / details / columns'],
       ['S, 1–6', 'Star, toggle a tag'], ['F5', 'Refresh'], ['Ctrl+,', 'Settings']]},
     {id:'about', label:'About', icon:'doc', desc:`Files ${APP_VERSION}, a file explorer for Windows built with Rust and Tauri.`, rows:[
-      r('Where settings are kept', 'In this PC’s app storage. Saved identities are kept in Windows Credential Manager.', '', 'storage location'),
+      r('Updates', updText(), updOff() ? '' : updButton(), 'update upgrade new version download install github'),
+      ...(updOff() ? [] : [r('Check for updates once a day', 'Files asks GitHub whether there is a newer version. Nothing is installed until you click Install.', sw(SET.autoUpdate, 'data-toggle="autoUpdate"'), 'automatic update check')]),
+      r('Where settings are kept', INST.chosen ? `In <code>${esc(INST.settings)}</code>, a hidden folder chosen when Files was installed. Saved identities are kept in Windows Credential Manager.` : 'In this PC’s app storage. Saved identities are kept in Windows Credential Manager.', '', 'storage location settings folder'),
     ]},
   ];
 }
@@ -2645,6 +2780,7 @@ function openSettings(sec){
   hideMenu();
   if (typeof sec === 'string') setSec = sec;
   if (TAURI) invoke('default_fm_status').then(st => { S.dfm = st; if ($('.settings')) renderSettings(); }).catch(() => {});
+  instLoad();
   const m = $('#modal');
   if (m.hidden || !$('.settings')){
     setQuery = '';
@@ -2667,9 +2803,11 @@ function openSettings(sec){
       const df = e.target.closest('[data-dfm], [data-dfmfix]');
       if (df && S.dfm){
         const on = df.dataset.dfmfix ? true : !S.dfm.enabled;
-        invoke('default_fm_set', {on}).then(st => { S.dfm = st; renderSettings(); toast(on ? 'Folders now open in Files. Try a folder on the desktop or Win+E.' : 'File Explorer is back as it was.'); }).catch(err);
+        invoke('default_fm_set', {on}).then(st => { S.dfm = st; renderSettings(); toast(on ? 'Files is now your File Explorer. Try Win+E or the File Explorer icon on the taskbar.' : 'File Explorer is back as it was.'); }).catch(err);
         return;
       }
+      const up = e.target.closest('[data-upd]');
+      if (up){ ({check:() => updCheck(false), install:updInstall})[up.dataset.upd](); return; }
       if (e.target.closest('[data-idadd]')) return editIdentity(null, () => openSettings('identities'));
       const ie = e.target.closest('[data-idedit]');
       if (ie){ const x = identOf(ie.dataset.idedit); if (x) editIdentity(x, () => openSettings('identities')); return; }
@@ -2690,6 +2828,51 @@ function openSettings(sec){
   }
   renderSettings();
 }
+/* ---------- Updates ---------- */
+// The state of the last check: idle, checking, none (this is the newest), found, error, installing.
+const UPD = {state:'idle', version:'', err:'', done:0, total:0};
+// What the installer was told (files.ini next to files.exe): Settings= moves the settings, Updates=0 turns updates off.
+let INST = {settings:'', chosen:false, updates:true, adminUpdates:false};
+function instLoad(){ return TAURI ? invoke('install_info').then(i => { INST = i; updShow(); }).catch(() => {}) : Promise.resolve(); }
+instLoad();
+const updOff = () => !INST.updates || INST.adminUpdates;
+function updText(){
+  const u = UPD;
+  if (!INST.updates) return 'Turned off for this PC when Files was installed. Updates come with a newer installer instead.';
+  if (INST.adminUpdates) return 'Files is installed for everyone on this PC, so your administrator installs its updates.';
+  if (u.state === 'checking') return 'Asking GitHub…';
+  if (u.state === 'none') return `Files ${APP_VERSION} is the newest version.`;
+  if (u.state === 'found') return `Files ${esc(u.version)} is ready. Files closes while it installs and opens again by itself.`;
+  if (u.state === 'installing') return u.total ? `Downloading… ${Math.round(u.done / u.total * 100)} %` : 'Downloading…';
+  if (u.state === 'error') return `Couldn’t check for updates: ${esc(u.err)} Without internet, run a newer installer instead: it updates Files and keeps your settings.`;
+  return SET.updChecked ? `Last checked ${new Date(SET.updChecked).toLocaleString()}.` : 'Files hasn’t checked yet.';
+}
+function updButton(){
+  if (UPD.state === 'found') return `<button class="btn sm primary" data-upd="install">Install ${esc(UPD.version)}</button>`;
+  return `<button class="btn sm" data-upd="check"${['checking', 'installing'].includes(UPD.state) ? ' disabled' : ''}>Check now</button>`;
+}
+function updShow(){ if ($('.settings') && setSec === 'about') renderSettings(); }
+async function updCheck(quiet){
+  UPD.state = 'checking'; updShow();
+  SET.updChecked = Date.now(); persist();
+  try {
+    const f = await invoke('update_check');
+    Object.assign(UPD, f ? {state:'found', version:f.version} : {state:'none'});
+    if (f && quiet) toast(`Files ${f.version} is ready. Install it in Settings › About.`);
+  } catch (e){ Object.assign(UPD, {state:'error', err:String(e).replace(/\.?$/, '.')}); }
+  updShow();
+}
+async function updInstall(){
+  UPD.state = 'installing'; UPD.done = UPD.total = 0; updShow();
+  // On success the installer takes over and Files closes; still being here means it didn't start.
+  try { await invoke('update_install'); UPD.state = 'idle'; }
+  catch (e){ Object.assign(UPD, {state:'error', err:String(e).replace(/\.?$/, '.')}); }
+  updShow();
+}
+if (TAURI && TAURI.event) TAURI.event.listen('update-progress', ev => { UPD.done = ev.payload.done; UPD.total = ev.payload.total; updShow(); });
+// Once a day, a little after the start, so it doesn't slow down opening the window.
+setTimeout(() => { if (TAURI && SET.autoUpdate && !updOff() && Date.now() - (SET.updChecked || 0) > 864e5) updCheck(true); }, 20000);
+
 function settingsChanged(){
   persist(); applySettings(); render(); renderSettings();
 }
@@ -3772,12 +3955,13 @@ async function openAttrs(ctx = {}){
 
 /* Tool 6: Find duplicates */
 function openDupes(ctx = {}){
-  let groups = [], picked = new Set();
+  let groups = [], picked = new Set(), withCloud = false;
   const w = toolWindow('Find duplicates', 'copy', `
     <div class="trow" style="align-items:flex-end"><label class="tfield" style="flex:1"><span>Look in</span><input id="dPath" spellcheck="false" autocomplete="off"></label>
       <label class="tfield"><span>Smallest file</span><select id="dMin"><option value="1">Any size</option><option value="102400">100 KB</option><option value="1048576" selected>1 MB</option><option value="10485760">10 MB</option><option value="104857600">100 MB</option></select></label>
       <button class="btn primary" id="dGo">Find</button><button class="btn" id="dStop" hidden>Stop</button></div>
     <div class="trow"><span class="tprog" id="dProg" hidden><i></i></span><span class="thint" id="dState"></span></div>
+    <div class="trow" id="dCloud" hidden><span class="thint" id="dCloudText"></span><button class="btn sm" id="dCloudGo"></button></div>
     <div id="dRes" class="zres" hidden>
       <div class="trow"><span class="tbig" id="dSum" style="font-size:13.5px"></span></div>
       <div class="trow" id="dPickRow"><span class="thint">Select copies to remove:</span><button class="btn sm" data-dpick="newest">Keep the newest in each group</button><button class="btn sm" data-dpick="oldest">Keep the oldest</button><button class="btn sm" data-dpick="none">Clear</button></div>
@@ -3822,10 +4006,12 @@ function openDupes(ctx = {}){
     const paths = [...picked]; if (!paths.length) return;
     $w('#dDel').disabled = true;
     try {
-      await invoke('trash_items', {paths});
-      recordTrash(paths);
-      groups = groups.map(g => ({...g, files:g.files.filter(f => !picked.has(f.path))})).filter(g => g.files.length > 1);
-      toast(`Moved ${plural(paths.length, 'copy', 'copies')} to the Recycle Bin`); picked.clear(); draw(); S.cache.clear(); refresh({keep:true, quiet:true});
+      const left = await invoke('trash_try', {paths}), gone = paths.filter(p => !left.some(l => samePath(l.path, p)));
+      recordTrash(gone);
+      groups = groups.map(g => ({...g, files:g.files.filter(f => !gone.includes(f.path))})).filter(g => g.files.length > 1);
+      if (gone.length) toast(`Moved ${plural(gone.length, 'copy', 'copies')} to the Recycle Bin`);
+      if (left.length) err(`“${baseName(left[0].path)}” stayed. ${left[0].reason}${left.length > 1 ? ` (${left.length - 1} more stayed too.)` : ''}`);
+      picked = new Set(left.map(l => l.path)); draw(); S.cache.clear(); refresh({keep:true, quiet:true});
     } catch (e){ err(e); draw(); }
   };
   $w('#dStop').onclick = cancelJob;
@@ -3833,16 +4019,20 @@ function openDupes(ctx = {}){
   $w('#dGo').onclick = async () => {
     const p = normalizeTyped($w('#dPath').value);
     if (!p) return toast('Type the folder to search.', true);
+    const cloudToo = withCloud; withCloud = false; // asked for one scan at a time
+    $w('#dCloud').hidden = true;
     $w('#dGo').disabled = true; $w('#dStop').hidden = false; $w('#dRes').hidden = true; picked.clear();
     try {
-      const r = await runJob('tool_dupes_scan', {path:p, minSize:+$w('#dMin').value}, $w('#dProg'), $w('#dState'),
+      const r = await runJob('tool_dupes_scan', {path:p, minSize:+$w('#dMin').value, includeCloud:cloudToo}, $w('#dProg'), $w('#dState'),
         pr => pr.total ? `Comparing files · ${fmtSize(pr.done)} of ${fmtSize(pr.total)}` : `Listing files… ${pr.done.toLocaleString()}`);
       groups = r.groups;
       $w('#dState').textContent = `Checked ${plural(r.scanned, 'file')}${r.partial ? ' (stopped early)' : ''}.`;
+      if (r.cloud){ $w('#dCloud').hidden = false; $w('#dCloudText').textContent = `${plural(r.cloud, 'file')} only in the cloud could have copies, but ${r.cloud === 1 ? 'wasn’t' : 'weren’t'} compared.`; $w('#dCloudGo').innerHTML = `${ic('cloud')}Download and compare (${fmtSize(r.cloudBytes)})`; }
       $w('#dRes').hidden = false; draw();
     } catch (e){ $w('#dState').textContent = ''; err(e); }
     finally { $w('#dGo').disabled = false; $w('#dStop').hidden = true; }
   };
+  $w('#dCloudGo').onclick = () => { withCloud = true; $w('#dGo').click(); };
   if (ctx.path) $w('#dGo').click(); else $w('#dPath').focus();
 }
 
@@ -3941,7 +4131,8 @@ function openCompare(ctx = {}){
     try {
       diffs = await runJob('tool_compare', {left:L, right:R, recursive:$w('#cSub').checked, byContent:$w('#cHash').checked}, $w('#cProg'), $w('#cState'), pr => `Comparing… ${pr.done.toLocaleString()} items`);
       picked = new Set([...picked].filter(rel => diffs.some(d => d.rel === rel && d.kind !== 'same')));
-      $w('#cState').textContent = `${plural(diffs.length, 'item')} compared.`;
+      const byDate = diffs.filter(d => d.byDate).length;
+      $w('#cState').textContent = `${plural(diffs.length, 'item')} compared.${byDate ? ` ${plural(byDate, 'file')} only in the cloud ${byDate === 1 ? 'was' : 'were'} compared by size and date.` : ''}`;
       $w('#cRes').hidden = false; draw();
     } catch (e){ $w('#cState').textContent = ''; err(e); }
     finally { $w('#cGo').disabled = false; $w('#cStop').hidden = true; }
@@ -4167,6 +4358,107 @@ function openRobocopy(ctx = {}){
   ($w('#rbDest').value ? $w('#rbGo') : $w('#rbDest')).focus();
 }
 
+/* ---------- Search by name ---------- */
+// Rust walks the folder and sends what it finds as `name-hits` events, so the first results show at once and the
+// search can be stopped. N is the latest search: `raw` is the list on screen (filled in place), `all` everything it
+// ever found, by path, so an undone delete can come back. The pane you aren't in keeps searching while it is visible.
+let N = null, nameT = 0, nameCost = 0, lastDown = 0;
+const nameSame = t => N && !N.dropped && !S.grepOn && N.t === t && N.loc === t.loc && N.q === t.q.trim() && N.hidden === S.hidden;
+function nameAdd(run, hits){
+  for (const h of hits){ const k = lc(h.path); if (run.all.has(k)) continue; h.key = h.path; run.all.set(k, h); run.raw.push(h); }
+}
+if (TAURI && TAURI.event) TAURI.event.listen('name-hits', ev => {
+  if (!N || ev.payload.job !== N.job || N.stopped) return;
+  nameAdd(N, ev.payload.hits); namePaint();
+});
+document.addEventListener('mousedown', () => lastDown = Date.now(), true);
+// Stops the search. `drop`: the tab went on to something else, so this one starts over when you come back.
+function nameStop(drop){
+  if (!N || !N.running) return;
+  N.running = false; N.stopped = true; N.dropped = !!drop;
+  if (N.t.st && N.t.st.raw === N.raw) N.t.st.loading = false;
+  invoke('tool_cancel', {job:N.job}).catch(() => {});
+  if (!drop){ if (S.raw === N.raw) S.loading = false; renderNotice(); renderStatus(); namePaint(); }
+}
+async function nameRun(t, loc, q, opt){
+  const run = {t, loc, q, hidden:S.hidden, job:newJob(), raw:[], all:new Map(), running:true, stopped:false, dropped:false, sum:null, scanned:0, folder:''};
+  // Back to a search that was cut short: what it had found stays on screen while it starts over.
+  if (opt.keep && !opt.again) nameAdd(run, S.raw);
+  N = run;
+  S.raw = run.raw; S.rawSig = null; S.error = null; S.loading = true;
+  if (!opt.keep) S.limit = 1500;
+  if (S.watching){ S.watching = null; invoke('watch_dir', {path:null}).catch(() => {}); }
+  render();
+  const op = otherPane(); if (op && (!op.st || op.stale)) loadOther();
+  toolJobs.set(run.job, p => {
+    if (run !== N || run.stopped) return invoke('tool_cancel', {job:run.job}).catch(() => {});
+    run.scanned = p.done; run.folder = p.label; if (S.raw === run.raw) renderNotice();
+  });
+  try { run.sum = await invoke('name_search', {root:loc, query:q, showHidden:run.hidden, job:run.job}); run.scanned = run.sum.scanned; }
+  catch (e){ if (run === N && !run.stopped && S.raw === run.raw) S.error = String((e && e.message) || e); }
+  finally {
+    toolJobs.delete(run.job);
+    if (run === N && !run.stopped){
+      run.running = false;
+      if (S.raw === run.raw){ S.loading = false; renderNotice(); renderStatus(); }
+      clearTimeout(nameT); nameT = 0; nameDraw();
+    }
+  }
+}
+// The first results at once, then often enough to follow without the drawing taking over.
+function namePaint(){ if (!nameT) nameT = setTimeout(nameDraw, ITEMS.length ? Math.max(200, nameCost * 6) : 0); }
+function nameDraw(){
+  nameT = 0;
+  if (!N || N.dropped) return;
+  // Not under a click, a drag or a rename: those go first.
+  if (S.renaming || pd || mq || Date.now() - lastDown < 600){ nameT = setTimeout(nameDraw, 200); return; }
+  const t0 = performance.now(), st = N.t.st;
+  if (T() === N.t && S.raw === N.raw) nameList();
+  else if (otherPane() === N.t && st && st.raw === N.raw){ st.loading = N.running; renderOther(); }
+  nameCost = performance.now() - t0;
+}
+// Draws only the list. New results are sorted in, so the row under the mouse (or the selected one) stays where it is.
+function nameList(){
+  ITEMS = getItems(); BY = new Map(ITEMS.map(e => [e.key, e]));
+  const box = main.getBoundingClientRect(), find = k => k && main.querySelector(`.item[data-key="${CSS.escape(k)}"]`);
+  const seen = el => { if (!el) return null; const b = el.getBoundingClientRect(); return b.bottom > box.top && b.top < box.bottom ? el : null; };
+  const el = main.querySelector('.item:hover') || seen(find(S.focus)) || (main.scrollTop > 0 ? [...main.querySelectorAll('.item')].find(seen) : null);
+  const key = el && el.dataset.key, at = el && el.getBoundingClientRect().top;
+  renderMain(); renderStatus(); renderNotice();
+  const now = find(key); if (now) main.scrollTop += now.getBoundingClientRect().top - at;
+}
+// Something may have changed since the search (a rename, a delete, another program): looks up what it found instead of
+// searching everything again. F5 searches again.
+async function nameKeep(quiet){
+  const run = N, mine = T() === run.t, st = run.t.st, asked = new Set(run.all.values());
+  const fresh = mine ? S.raw !== run.raw : !st || st.raw !== run.raw;
+  if (mine){ S.raw = run.raw; S.rawSig = null; S.error = null; S.loading = run.running; if (fresh) render(); }
+  else run.t.st = {...(st || {}), raw:run.raw, rawSig:null, error:null, loading:run.running, sel:(st && st.sel) || new Set(), limit:(st && st.limit) || 1500};
+  if (mine){ const op = otherPane(); if (op && (!op.st || op.stale)) loadOther(); }
+  let got;
+  try { got = new Map((await invoke('stat_many', {paths:[...asked].map(e => e.path), identity:''})).map(x => [lc(x.path), x])); } catch { return; }
+  if (run !== N || run.dropped) return;
+  const list = [], old = new Set(run.raw); let changed = false;
+  for (const [k, e] of run.all){
+    const x = got.get(k);
+    if (asked.has(e) && !x) continue;
+    if (x && asked.has(e) && ['size', 'modified', 'hidden', 'system', 'readonly', 'cloud', 'dir'].some(p => e[p] !== x[p])){ Object.assign(e, x); changed = true; }
+    if (!old.has(e)) changed = true;
+    list.push(e);
+  }
+  if (list.length !== run.raw.length) changed = true;
+  if (changed){ run.raw.length = 0; for (const e of list) run.raw.push(e); }
+  if (T() === run.t && S.raw === run.raw){ if (changed || !quiet) render(); }
+  else if (changed || fresh) nameDraw();
+}
+function nameNotice(){
+  const where = `${esc(displayName(N.loc))} and its subfolders`, clear = `<button class="btn sm" data-act="clear-search">Clear search</button>`;
+  if (N.running) return `<span class="spin"></span><span>Searching names in ${where}… ${N.scanned.toLocaleString()} checked · ${plural(N.raw.length, 'match', 'matches')}</span><span class="thint" title="${esc(N.folder)}" style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(N.folder)}</span><button class="btn sm" data-act="name-stop">Stop</button>`;
+  if (N.stopped) return `<span>Stopped. ${plural(N.raw.length, 'match', 'matches')} so far in ${where}.</span><button class="btn sm" data-act="refresh">Search again</button>${clear}`;
+  if (N.sum && N.sum.limited) return `<span>Showing the first ${N.sum.matched.toLocaleString()} matches in ${where}. Type more to narrow it down.</span>${clear}`;
+  return `<span>Searched ${N.scanned.toLocaleString()} names in ${where}${N.sum ? ` in ${(N.sum.ms / 1000).toFixed(1)} s` : ''}.</span>${clear}`;
+}
+
 /* ---------- Search inside files ---------- */
 // The doc button in the search box switches between searching names (as you type) and searching inside
 // files (on Enter). Rust walks the folder with several readers and streams hits as `grep-hits` events.
@@ -4214,7 +4506,8 @@ async function grepRun(t, loc, q, my, opt){
   render();
   toolJobs.set(job, p => { if (G.job !== job) return; G.scanned = p.done; G.folder = p.label; renderNotice(); });
   const [minSize, maxSize] = GREP_SIZES[G.f.size] || [0, 0];
-  const options = {root:loc, query:q, caseSensitive:G.f.caseSensitive, kind:G.f.kind, minSize, maxSize, modifiedAfter:G.f.days ? Date.now() - +G.f.days * DAY : 0, showHidden:S.hidden};
+  const options = {root:loc, query:q, caseSensitive:G.f.caseSensitive, kind:G.f.kind, minSize, maxSize, modifiedAfter:G.f.days ? Date.now() - +G.f.days * DAY : 0, showHidden:S.hidden, includeCloud:!!G.cloud};
+  G.cloud = false; // asked for one search at a time
   try { const sum = await invoke('grep_search', {options, job}); if (G.job === job) G.sum = sum; }
   catch (e){ if (G.job === job && my === tok) S.error = String((e && e.message) || e); }
   finally {
@@ -4228,7 +4521,7 @@ function grepNotice(){
   const s = G.sum;
   if (!s) return `<button class="btn sm" data-act="clear-search">Clear search</button>`;
   const head = s.cancelled ? 'Stopped.' : s.limited ? `Showing the first ${s.matched.toLocaleString()} files. Narrow the search to see the rest.` : 'Done.';
-  return `<span>${head} Found in ${plural(s.matched, 'file')} · read ${s.scanned.toLocaleString()} in ${(s.ms / 1000).toFixed(1)} s${s.skipped ? ` · ${plural(s.skipped, 'file')} skipped (programs, pictures or too big)` : ''}</span><button class="btn sm" data-act="clear-search">Clear search</button>`;
+  return `<span>${head} Found in ${plural(s.matched, 'file')} · read ${s.scanned.toLocaleString()} in ${(s.ms / 1000).toFixed(1)} s${s.skipped ? ` · ${plural(s.skipped, 'file')} skipped (programs, pictures or too big)` : ''}</span>${s.cloud ? `<span>${plural(s.cloud, 'file')} only in the cloud ${s.cloud === 1 ? 'wasn’t' : 'weren’t'} searched.</span><button class="btn sm" data-act="grep-cloud">${ic('cloud')}Download and search ${s.cloud === 1 ? 'it' : 'them'} (${fmtSize(s.cloudBytes)})</button>` : ''}<button class="btn sm" data-act="clear-search">Clear search</button>`;
 }
 
 /* ---------- Network: map a share to a drive letter ---------- */
@@ -4400,7 +4693,7 @@ function qlStep(d){
   const i = ITEMS.findIndex(x => x.key === QL.key);
   const n = ITEMS[i + d]; if (!n) return;
   selectKeys([n.key]);
-  const el = main.querySelector(`.item[data-key="${CSS.escape(n.key)}"]`); if (el) el.scrollIntoView({block:'nearest'});
+  reveal(n.key);
   qlShow(n);
 }
 function qlShow(e){
@@ -4414,7 +4707,8 @@ function qlShow(e){
   const local = TAURI && !curId() && !e.trashId && (!inZip(e.path) || e.tmp) && !e.failed, src = local ? fileSrc(e.path) : '';
   const textLike = !e.dir && (['text', 'code'].includes(k) || ['csv', 'tsv'].includes(x) || (!x && e.size < 256 * KB));
   let body, foot = e.dir ? '' : `${KIND_LABEL[k]} · ${fmtSize(e.size)}${e.modified ? ' · ' + ffmt.format(new Date(e.modified)) : ''}`;
-  if (e.dir || e.drive) body = `<div class="ql-dir" id="qlDir"><div class="ql-dhead">${e.drive ? DRIVE_SVG : FOLDER_SVG}<div><b>${esc(e.name)}</b><span id="qlSize">Counting…</span></div></div><div id="qlList" class="thint">Loading…</div></div>`;
+  if (inCloud(e) && !e.dir) body = `<div class="ql-big">${THUMB_KINDS.has(k) && k !== 'app' ? withThumb(e, withThumb(e, pageGlyph(e, k), 256, true), 512, false, k) : glyph(e, true)}<div class="thint">This file is only in the cloud.</div><button class="btn sm" data-ql="fetch">${ic('cloud')}Download and show (${fmtSize(e.size)})</button></div>`;
+  else if (e.dir || e.drive) body = `<div class="ql-dir" id="qlDir"><div class="ql-dhead">${e.drive ? DRIVE_SVG : FOLDER_SVG}<div><b>${esc(e.name)}</b><span id="qlSize">Counting…</span></div></div><div id="qlList" class="thint">Loading…</div></div>`;
   else if (local && k === 'image' && IMG_OK.has(x)) body = `<img class="qimg" id="qlImg" src="${esc(src)}" alt="${esc(e.name)}" draggable="false">`;
   else if (local && k === 'video' && VID_OK.has(x)) body = `<video src="${esc(src)}" controls autoplay playsinline></video>`;
   else if (local && k === 'audio' && AUD_OK.has(x)) body = `<div class="ql-big">${glyph(e, true)}<audio src="${esc(src)}" controls autoplay></audio></div>`;
@@ -4446,7 +4740,7 @@ function qlShow(e){
     if (e.drive && e.drive.total) $('#qlSize').textContent = `${fmtSize(e.drive.total - e.drive.free)} used of ${fmtSize(e.drive.total)}`;
     else if (cached) showSize(cached);
     else invoke('folder_size', {path:e.path}).then(r => { S.sizes.set(lc(e.path), r); showSize(r); }).catch(() => { if ($('#qlSize')) $('#qlSize').textContent = ''; });
-  } else if (textLike && e.size > 0){
+  } else if (textLike && e.size > 0 && !inCloud(e)){
     invoke('read_text', {path:e.path}).then(t => {
       if (my !== QL.tok) return; const el = $('#qlText'); if (!el) return;
       if (t == null){ el.outerHTML = `<div class="ql-big">${glyph(e, true)}<div class="thint">This file isn’t text. Press Enter to open it.</div></div>`; return; }
@@ -4455,7 +4749,7 @@ function qlShow(e){
   }
   const img = $('#qlImg'); if (img) qlZoom(img);
   // Load the neighbours' images ahead, so arrowing through photos feels instant.
-  if (local) [ITEMS[i - 1], ITEMS[i + 1]].forEach(n => { if (n && !n.dir && kindOf(n) === 'image' && IMG_OK.has(ext(n.name))) new Image().src = fileSrc(n.path); });
+  if (local) [ITEMS[i - 1], ITEMS[i + 1]].forEach(n => { if (n && !n.dir && !inCloud(n) && kindOf(n) === 'image' && IMG_OK.has(ext(n.name))) new Image().src = fileSrc(n.path); });
 }
 // Wheel zooms around the pointer, drag pans, double-click goes back to fit.
 function qlZoom(img){
@@ -4495,6 +4789,7 @@ $('#ql').addEventListener('click', e => {
   if (a === 'close') qlClose();
   else if (a === 'prev') qlStep(-1);
   else if (a === 'next') qlStep(1);
+  else if (a === 'fetch'){ const it = BY.get(QL.key); if (it){ CLOUD_OK.add(it.path); qlShow(it); } }
   else if (a === 'open'){ const it = BY.get(QL.key); qlClose(); if (it) openEntry(it); }
 });
 
@@ -4646,11 +4941,13 @@ const qDestDir = j => qKind(j) === 'compress' ? parentOf(j.dest) || j.dest : j.d
 const qTo = j => qKind(j) === 'compress' ? `into “${baseName(j.results[0] || j.dest)}”` : `to ${displayName(j.dest)}`;
 function qTitle(j){
   const what = j.sources.length === 1 ? `“${baseName(j.sources[0])}”` : plural(j.sources.length, 'item');
+  // Nothing got there at all, so “Copied” would be wrong.
+  if (j.status === 'done' && j.stuck.length && !j.results.length) return `Couldn’t ${qKind(j)} ${what} ${qTo(j)}`;
   const v = QVERB[qKind(j)], verb = j.status === 'done' ? v[1] : (j.status === 'stopped' ? 'Stopped ' + v[2] : v[0]);
   return `${verb} ${what} ${qTo(j)}`;
 }
 function qLine(j){
-  if (j.status === 'queued') return 'Waits for the job before it';
+  if (j.status === 'queued') return 'Waits for another job on the same disk';
   if (j.status === 'counting') return 'Counting files…';
   if (j.status === 'waiting') return 'Waiting for your answer';
   if (j.status === 'done' || j.status === 'stopped'){
@@ -4666,6 +4963,13 @@ function qLine(j){
   if (j.current) bits.push(esc(j.current));
   return bits.join(' · ');
 }
+// Files a program has open: which program, and a button to try just those again.
+function qStuck(j, live){
+  if (!j.stuck.length || live) return '';
+  const by = QMINE.get(j.id)?.by || [], n = j.stuckCount;
+  return `<div class="qstucks">${j.stuck.slice(0, 20).map((s, i) => `<div class="qstuck"><span title="${esc(s.file)}">“${esc(baseName(s.file))}” is open in ${esc(by[i]?.length ? by[i].join(', ') : 'another program')}.</span><button class="btn sm" data-qact="who" data-qn="${i}">Who is using this?</button></div>`).join('')}${n > 20 ? `<div class="thint">…and ${n - 20} more</div>` : ''}</div>
+      <div class="trow"><button class="btn primary sm" data-qact="again">Try again</button><span class="thint">Close ${n === 1 ? 'it' : 'them'} there first.</span></div>`;
+}
 function renderQueue(){
   const box = $('#qpanel');
   const jobs = QLIST.filter(j => QMINE.has(j.id));
@@ -4680,7 +4984,8 @@ function renderQueue(){
           : `<button class="iconbtn" data-qact="close" title="Close">${ic('x')}</button>`}</span></div>
       ${live ? `<div class="qbar${j.status === 'counting' || (j.status === 'running' && !j.totalBytes) ? ' ind' : ''}"><i style="width:${pct.toFixed(1)}%"></i></div>` : ''}
       <div class="qsub">${qLine(j)}</div>
-      ${j.errorCount ? `<details class="qerr"><summary>${plural(j.errorCount, 'item')} couldn’t be ${j.copy ? 'copied' : 'moved'}</summary>${j.errors.map(e => `<div>${esc(e)}</div>`).join('')}</details>` : ''}
+      ${qStuck(j, live)}
+      ${j.errorCount > j.stuckCount ? `<details class="qerr"><summary>${plural(j.errorCount - j.stuckCount, 'item')} couldn’t be ${j.copy ? 'copied' : 'moved'}</summary>${j.errors.map(e => `<div>${esc(e)}</div>`).join('')}</details>` : ''}
     </div>`;
   }).join('') + robo.map(r => `<div class="qjob" data-rbjob="${r.job}">
       <div class="qtop">${ic('terminal')}<b>${esc(r.title)}</b><span class="qbtns"><button class="iconbtn" data-qact="rbstop" title="Stop">${ic('x')}</button></span></div>
@@ -4690,6 +4995,8 @@ function renderQueue(){
 // A job ended: tell the person, refresh what's on screen, select the new items.
 async function qFinished(j){
   const m = QMINE.get(j.id); if (!m || m.ended) return; m.ended = true;
+  // The names of the programs follow a moment later.
+  if (j.stuck.length) invoke('programs_using', {paths:j.stuck.slice(0, 20).map(s => s.file)}).then(by => { m.by = by; renderQueue(); }).catch(() => {});
   if (!j.copy) j.results.forEach((p, i) => j.movedFrom[i] && remap(j.movedFrom[i], p));
   const dd = qDestDir(j);
   recordTransfer({copy:qKind(j) !== 'move', dest:dd, results:j.results, from:j.movedFrom, merged:j.merged, replaced:j.replaced, started:m.t});
@@ -4739,6 +5046,11 @@ document.addEventListener('click', e => {
   const id = +card.dataset.qid;
   if (a === 'pause' || a === 'resume') invoke('queue_pause', {id, pause:a === 'pause'}).catch(err);
   else if (a === 'stop') invoke('queue_cancel', {id}).catch(err);
+  else if (a === 'who') openTool('locks', {path:QLIST.find(j => j.id === id).stuck[+b.dataset.qn].file});
+  else if (a === 'again'){
+    const m = QMINE.get(id), t = Date.now(); b.disabled = true;
+    invoke('queue_retry', {id}).then(next => { QMINE.delete(id); if (next != null) QMINE.set(next, {copy:m.copy, dest:m.dest, paths:m.paths, t}); qUpdate(); }).catch(err);
+  }
   else if (a === 'close'){ QMINE.delete(id); invoke('queue_clear', {id}).catch(() => {}); renderQueue(); }
 }, true);
 
@@ -4761,6 +5073,7 @@ function commands(){
     {label:S.hidden ? 'Hide hidden items' : 'Show hidden items', icon:'eye', kbd:'Ctrl+H', run:() => act('hidden')},
     {label:'Settings', icon:'settings', kbd:'Ctrl+,', run:openSettings},
     {label:'New tab', icon:'tab', kbd:'Ctrl+T', run:() => act('newtab')},
+    {label:'Reopen closed tab', icon:'restore', kbd:'Ctrl+Shift+T', run:reopenTab, ok:CLOSED.length > 0},
     ...S.workspaces.map(w => ({label:`Open workspace: ${w.name}`, icon:'layers', run:() => openWorkspace(w.name)})),
     {label:'Save tabs as workspace…', icon:'layers', run:saveWorkspaceAs},
     ...(S.wsName && wsFind(S.wsName) ? [{label:`Update workspace: ${S.wsName}`, icon:'layers', run:() => saveWorkspace(S.wsName)}] : []),
@@ -4885,17 +5198,18 @@ async function goTyped(v){
 function act(name, arg, el){
   switch (name){
     case 'connect-server': editPath(); { const i = $('#pathIn'); if (i){ i.value = '\\\\'; i.setSelectionRange(2, 2); } } break;
-    case 'view': T().view = S.view = arg; persist(); render(); break;
+    case 'view': T().view = S.view = arg; if (!T().q) rememberView(T().loc, arg); persist(); render(); break;
     case 'preview': S.preview = !S.preview; persist(); render(); break;
     case 'tool': openTool(arg); break;
-    case 'hidden': S.hidden = !S.hidden; S.tree.clear(); persist(); render(); toast(S.hidden ? 'Showing hidden items' : 'Hidden items are hidden'); break;
+    case 'hidden': S.hidden = !S.hidden; S.tree.clear(); persist(); if (T().q && isPath(T().loc) && !S.grepOn) refresh({keep:true}); else render(); toast(S.hidden ? 'Showing hidden items' : 'Hidden items are hidden'); break;
     case 'sort': if (S.sort.k === arg) S.sort.d *= -1; else S.sort = {k:arg, d:arg === 'name' || arg === 'kind' ? 1 : -1}; persist(); render(); break;
     case 'sort-menu': sortMenu(el.getBoundingClientRect()); break;
     case 'new-menu': { const r = el.getBoundingClientRect(); showMenu(r.right - 230, r.bottom + 4, [{label:'Folder', icon:'folderplus', kbd:'Ctrl+Shift+N', run:newFolder}, {label:'Text document', icon:'fileplus', run:newFile}]); break; }
     case 'new-folder': newFolder(); break;
     case 'new-file': newFile(); break;
-    case 'tab': if (S.tab !== +arg){ S.tab = +arg; const op = otherPane(); if (op) op.stale = true; persist(); main.scrollTop = 0; refresh(); } break;
-    case 'closetab': { const i = +arg; if (S.tabs.length < 2) break; S.tabs.splice(i, 1); const was = S.tab; if (S.tab > i || S.tab >= S.tabs.length) S.tab--; S.tab = Math.max(0, S.tab); persist(); if (was === i || S.tab !== was) refresh(); else render(); break; }
+    case 'tab': if (S.tab !== +arg){ S.tab = +arg; const op = otherPane(); if (op) op.stale = true; persist(); main.scrollTop = 0; refresh({back:true}); } break;
+    case 'closetab': closeTabs([+arg]); break;
+    case 'reopentab': reopenTab(); break;
     case 'newtab': {
       const home = (S.places.find(p => p.id === 'home') || {}).path;
       newTabAt(SET.newTab === 'pc' ? PC : SET.newTab === 'home' && home ? home : isPath(T().loc) ? T().loc : PC);
@@ -4905,8 +5219,11 @@ function act(name, arg, el){
     case 'grep-stop': grepStop(); break;
     case 'snap-restore': snapRestore(selected().map(e => e.path)); break;
     case 'snap-current': if (SNAP.o) go(SNAP.o.original); break;
+    case 'cloud-fetch': CLOUD_OK.add(arg); renderPreview(); break;
+    case 'grep-cloud': G.cloud = true; refresh(); break;
     case 'clear-search': grepStop(); T().q = ''; $('#search').value = ''; refresh(); break;
-    case 'refresh': refresh({keep:true}); break;
+    case 'refresh': refresh({keep:true, again:true}); break;
+    case 'name-stop': nameStop(); break;
     case 'up': goUp(); break;
     case 'more': S.limit = Infinity; render(); break;
     case 'star-sel': toggleStar(selected()); break;
@@ -4942,7 +5259,7 @@ $('#bSettings').innerHTML = ic('settings'); $('#bSettings').onclick = openSettin
 $('#bMenu').innerHTML = ic('menu'); $('#bBack').innerHTML = ic('back'); $('#bFwd').innerHTML = ic('fwd'); $('#bUp').innerHTML = ic('up');
 $('#bRefresh').innerHTML = ic('refresh'); $('#sIcon').innerHTML = ic('search'); $('#sGrep').innerHTML = ic('doc'); $('#bPreview').innerHTML = ic('panel');
 $('#bBack').onclick = () => histStep(-1); $('#bFwd').onclick = () => histStep(1); $('#bUp').onclick = goUp;
-$('#bRefresh').onclick = () => { S.cache.clear(); refresh({keep:true}); };
+$('#bRefresh').onclick = () => { S.cache.clear(); refresh({keep:true, again:true}); };
 $('#bPreview').onclick = () => act('preview');
 $('#bIdent').onclick = identMenu;
 $('#bSplit').innerHTML = ic('columns'); $('#bSplit').onclick = splitMenu;
@@ -4996,7 +5313,8 @@ $('#tabs').addEventListener('contextmenu', e => {
   const tabItems = i >= 0 ? [
     {label:'New tab', icon:'tab', kbd:'Ctrl+T', run:() => act('newtab')},
     {label:'Close tab', icon:'x', kbd:'Ctrl+W', disabled:S.tabs.length < 2, run:() => act('closetab', i)},
-    {label:'Close other tabs', icon:'x', disabled:S.tabs.length < 2, run:() => { S.tabs = [S.tabs[i]]; S.tab = 0; persist(); refresh(); }}, '-'] : [];
+    {label:'Close other tabs', icon:'x', disabled:S.tabs.length < 2, run:() => closeTabs(S.tabs.map((t, n) => n).filter(n => n !== i))},
+    {label:'Reopen closed tab', icon:'restore', kbd:'Ctrl+Shift+T', disabled:!CLOSED.length, run:reopenTab}, '-'] : [];
   showMenu(e.clientX, e.clientY, [...tabItems, ...workspaceItems()]);
 });
 $('#side').addEventListener('contextmenu', e => {
@@ -5219,7 +5537,12 @@ function gridCols(){
 function moveFocus(delta, extend){
   if (!ITEMS.length) return;
   let i = ITEMS.findIndex(x => x.key === (S.focus || [...S.sel].pop()));
-  i = i < 0 ? (delta > 0 ? 0 : ITEMS.length - 1) : Math.max(0, Math.min(ITEMS.length - 1, i + delta));
+  moveTo(i < 0 ? (delta > 0 ? 0 : ITEMS.length - 1) : i + delta, extend);
+}
+// Focus on item i (and with `extend`, select from the anchor to it).
+function moveTo(i, extend){
+  if (!ITEMS.length) return;
+  i = Math.max(0, Math.min(ITEMS.length - 1, i));
   const key = ITEMS[i].key;
   if (extend && S.anchor && BY.has(S.anchor)){
     const a = ITEMS.findIndex(x => x.key === S.anchor); S.sel.clear();
@@ -5245,10 +5568,11 @@ document.addEventListener('keydown', e => {
   if ((ctrl && k.toLowerCase() === 'l') || (e.altKey && k.toLowerCase() === 'd')){ e.preventDefault(); editPath(); return; }
   if (ctrl && e.shiftKey && k.toLowerCase() === 'f'){ e.preventDefault(); grepToggle(true); return; }
   if (ctrl && k.toLowerCase() === 'f'){ e.preventDefault(); sIn.focus(); sIn.select(); return; }
+  if (ctrl && e.shiftKey && k.toLowerCase() === 't'){ e.preventDefault(); reopenTab(); return; }
   if (ctrl && k.toLowerCase() === 't'){ e.preventDefault(); act('newtab'); return; }
   if (ctrl && k.toLowerCase() === 'w'){ e.preventDefault(); if (S.tabs.length > 1) act('closetab', S.tab); else appWin && appWin.close(); return; }
   if (ctrl && k === 'Tab'){ e.preventDefault(); act('tab', (S.tab + (e.shiftKey ? S.tabs.length - 1 : 1)) % S.tabs.length); return; }
-  if (k === 'F5'){ e.preventDefault(); S.cache.clear(); refresh({keep:true}); return; }
+  if (k === 'F5'){ e.preventDefault(); S.cache.clear(); refresh({keep:true, again:true}); return; }
   if (menuOpen() && k === 'Escape'){ hideMenu(); return; }
   if (e.target.matches('input, textarea, select')) return;
   if (T().loc === NOTES_LOC) return; // file shortcuts don't apply in the Notes tab
@@ -5284,8 +5608,8 @@ document.addEventListener('keydown', e => {
     case 'ArrowLeft': e.preventDefault(); if (cols > 1) moveFocus(-1, e.shiftKey); else if (VIEW() === 'columns') goUp(); return;
     case 'ArrowDown': e.preventDefault(); moveFocus(cols, e.shiftKey); return;
     case 'ArrowUp': e.preventDefault(); moveFocus(-cols, e.shiftKey); return;
-    case 'Home': e.preventDefault(); if (ITEMS.length) selectKeys([ITEMS[0].key]); return;
-    case 'End': e.preventDefault(); if (ITEMS.length) selectKeys([ITEMS[ITEMS.length - 1].key]); return;
+    case 'Home': e.preventDefault(); moveTo(0, e.shiftKey); return;
+    case 'End': e.preventDefault(); moveTo(ITEMS.length - 1, e.shiftKey); return;
     case 'Enter': e.preventDefault(); if (sel.length === 1) openEntry(sel[0]); else if (sel.length) sel.filter(x => !x.dir).forEach(openEntry); return;
     case 'Backspace': e.preventDefault(); histStep(-1); return;
     case 'Delete': e.preventDefault(); if (!sel.length) return; if (e.shiftKey || inTrash) deleteForever(); else trashSel(); return;
@@ -5306,18 +5630,101 @@ document.addEventListener('keydown', e => {
 document.addEventListener('mouseup', e => { if (e.button === 3){ e.preventDefault(); histStep(-1); } if (e.button === 4){ e.preventDefault(); histStep(1); } });
 
 // Live updates: Rust watches the open folder and tells us when something in it changes.
-if (TAURI && TAURI.event){
-  let fsT = 0;
-  TAURI.event.listen('fs-changed', ev => {
-    clearTimeout(fsT);
-    fsT = setTimeout(() => {
-      const t = T();
-      if (!isPath(t.loc) || t.q || !samePath(t.loc, ev.payload) || S.renaming || pd || mq || S.busy) return;
-      S.cache.delete(lc(t.loc));
-      refresh({keep:true, quiet:true});
-    }, 300);
-  });
+// A burst of changes gives one reload, 300 ms after the last change but at most 500 ms after the first. While
+// changes keep coming (a download, an extract), the list reloads about once a second.
+const LIVE = {loc:null, since:0, last:0, timer:0};
+function liveChange(loc){
+  const now = Date.now();
+  if (!LIVE.loc || !samePath(LIVE.loc, loc)){ LIVE.loc = loc; LIVE.since = now; }
+  clearTimeout(LIVE.timer);
+  LIVE.timer = setTimeout(liveRun, Math.max(0, Math.max(Math.min(now + 300, LIVE.since + 500), LIVE.last + 1000) - now));
 }
+async function liveRun(){
+  const t = T();
+  if (!LIVE.loc) return;
+  // Another folder or a search is open now; the folder is read again when you go back to it.
+  if (t.q || !isPath(t.loc) || !samePath(t.loc, LIVE.loc)){ LIVE.loc = null; return; }
+  // Not in the middle of a rename, a drag or a running action: the change waits until that is done.
+  if (S.renaming || pd || mq || S.busy || S.loading){ LIVE.timer = setTimeout(liveRun, 300); return; }
+  LIVE.loc = null;
+  S.cache.delete(lc(t.loc));
+  try { await refresh({keep:true, quiet:true}); } finally { LIVE.last = Date.now(); }
+}
+if (TAURI && TAURI.event) TAURI.event.listen('fs-changed', ev => liveChange(ev.payload));
+
+// Windows reports nothing while a program keeps a file open and writes to it, so the sizes on screen are looked up:
+// every second for files changed in the last minutes, every 10 seconds for the rest. Slow locations are asked less often.
+const OPEN = {all:0, key:'', hot:new Map(), preview:null};
+const LIVE_TEXT = {size:e => e.dir ? '' : fmtSize(e.size), bytes:e => `(${(e.size || 0).toLocaleString()} bytes)`, rel:e => fmtRel(e.modified), mod:e => e.modified ? ffmt.format(new Date(e.modified)) : '—'};
+const patchLive = (root, e) => root.querySelectorAll('[data-lv]').forEach(x => { const v = LIVE_TEXT[x.dataset.lv](e); if (x.textContent !== v) x.textContent = v; });
+// The items whose size or date changed, if that is all that differs between two listings of a folder; otherwise null.
+function onlySizesChanged(old, now){
+  if (old.length !== now.length) return null;
+  const was = new Map(old.map(e => [e.key, e])), out = [];
+  for (const n of now){
+    const e = was.get(n.key);
+    if (!e || ['name', 'dir', 'hidden', 'system', 'readonly', 'link', 'cloud'].some(k => e[k] !== n[k])) return null;
+    if (e.size !== n.size || e.modified !== n.modified || e.created !== n.created){ e.size = n.size; e.modified = n.modified; e.created = n.created; out.push(e); }
+  }
+  return out;
+}
+// Shows new sizes and dates by changing only the texts, so scrolling, hovering and typing a new name aren't disturbed.
+function showSizes(changed, otherToo){
+  if (!changed.length) return;
+  const by = new Map(changed.map(e => [e.key, e])), one = S.sel.size === 1 ? by.get([...S.sel][0]) : null;
+  document.querySelectorAll('#main .item[data-key], .snap .item[data-key]').forEach(el => { const e = by.get(el.dataset.key); if (e) patchLive(el, e); });
+  const op = otherPane();
+  if (op && op.st) op.st.raw.forEach(e => { const n = by.get(e.key); if (n && n !== e){ e.size = n.size; e.modified = n.modified; } });
+  if (one){ patchLive($('#preview'), one); OPEN.preview = one.key; }
+  renderStatus();
+  if (!['size', 'modified'].includes(S.sort.k) || S.renaming || pd || mq) return;
+  const items = getItems();
+  if (items.some((e, i) => e !== ITEMS[i])){ ITEMS = items; const y = main.scrollTop; renderMain(); main.scrollTop = y; }
+  if (op && op.st && (otherToo || samePath(op.loc, T().loc))) renderOther();
+}
+const rowsOnScreen = root => {
+  const box = root.getBoundingClientRect(), out = [];
+  if (!box.height) return out;
+  for (const el of root.querySelectorAll('.item[data-key]')){
+    const b = el.getBoundingClientRect();
+    if (b.bottom > box.top && b.top < box.bottom) out.push(el);
+    if (out.length >= 300) break;
+  }
+  return out;
+};
+async function openFilesTick(){
+  if (document.hidden || S.renaming || pd || mq || S.busy || S.loading || T().loc === TRASH) return;
+  const t = S.tabs[S.tab], cur = T(), loc = cur.loc, op = otherPane(), now = Date.now();
+  const key = loc + '\n' + (op ? op.loc : '');
+  if (key !== OPEN.key){ OPEN.key = key; OPEN.all = 0; OPEN.hot.clear(); }
+  const all = now - OPEN.all >= 10000; if (all) OPEN.all = now;
+  const due = e => e && !e.dir && !e.trashId && isPath(e.path) && !inZip(e.path) && (all || now - e.modified < 3e5 || OPEN.hot.get(e.path) > now);
+  const look = async (list, id) => {
+    const es = [...new Set(list)].filter(due);
+    if (!es.length) return [];
+    const got = new Map((await invoke('stat_many', {paths:es.map(e => e.path), identity:id})).map(x => [x.path, x]));
+    return es.filter(e => { const x = got.get(e.path); if (!x || x.dir || (x.size === e.size && x.modified === e.modified)) return false; e.size = x.size; e.modified = x.modified; OPEN.hot.set(e.path, now + 3e5); return true; });
+  };
+  const rows = rowsOnScreen(main), one = S.sel.size === 1 ? BY.get([...S.sel][0]) : null;
+  const mine = await look([...rows.map(el => BY.get(el.dataset.key)), one], cur.id || '');
+  let theirs = [];
+  if (op && op.st && op.loc !== TRASH){
+    const want = new Set(rowsOnScreen($('#slot' + (1 - t.active) + ' .snap')).map(el => el.dataset.key));
+    theirs = await look(op.st.raw.filter(e => want.has(e.key)), op.id || '');
+  }
+  const changed = [...mine, ...theirs];
+  if (S.tabs[S.tab] !== t || T() !== cur || cur.loc !== loc) return;
+  // The preview itself (text, picture, video) is read again once the file has stopped changing.
+  if (OPEN.preview && !changed.some(e => e.key === OPEN.preview)){ const k = OPEN.preview; OPEN.preview = null; if (S.sel.size === 1 && S.sel.has(k)) renderPreview(); }
+  showSizes(changed, theirs.length > 0);
+}
+(async function openFilesLoop(){
+  for (;;){
+    const t0 = Date.now();
+    try { await openFilesTick(); } catch {}
+    await new Promise(r => setTimeout(r, Math.max(1000, (Date.now() - t0) * 20)));
+  }
+})();
 
 // Pick up changes made in other apps when Files gets focus again
 let lastFocus = 0;
@@ -5333,7 +5740,7 @@ const MY_WINDOW = (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.meta
 function takeRequest(r){
   const want = r.select ? [parentOf(r.select)].filter(Boolean) : (r.paths || []);
   for (const p of want){
-    const i = S.tabs.findIndex(t => { const pn = t.panes[t.active] || t.panes[0]; return !pn.q && isPath(pn.loc) && samePath(pn.loc, p); });
+    const i = S.tabs.findIndex(t => { const pn = t.panes[t.active] || t.panes[0]; return !pn.q && (pn.loc === p || (isPath(pn.loc) && isPath(p) && samePath(pn.loc, p))); });
     if (i >= 0) S.tab = i; else { S.tabs.push(mkTab(p)); S.tab = S.tabs.length - 1; }
     track(p);
   }

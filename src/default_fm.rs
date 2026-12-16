@@ -36,6 +36,11 @@ pub fn parse_args(args: &[String], cwd: &std::path::Path) -> OpenRequest {
             }
         }
         let lower = a.to_ascii_lowercase();
+        // The "This PC" icon (see EXTRA_HOSTS) asks for the PC overview.
+        if lower == "/pc" {
+            req.paths.push("::pc".into());
+            continue;
+        }
         if a.is_empty() || lower == "/select" || lower == "/e" || lower == "/n" || lower == "/separate" {
             if lower == "/select" {
                 select_next = true;
@@ -95,6 +100,56 @@ const VERB: &str = "openinfiles";
 /// "This PC / Home" window that Win+E opens.
 const WIN_E: &str = "CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\\shell\\opennewwindow\\command";
 const BACKUP: &str = "Software\\Files\\DefaultFileManager";
+/// Explorer's own places that open from the desktop, Start and the navigation pane: (backup name, key, argument).
+/// Launching File Explorer itself (taskbar, Start, `explorer.exe` with no arguments) goes through WIN_E.
+const EXTRA_HOSTS: [(&str, &str, &str); 2] = [
+    ("ThisPC", "CLSID\\{20D04FE0-3AEA-1069-A2D8-08002B30309D}", " /pc"),
+    ("Home", "CLSID\\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}", ""),
+];
+
+/// Saves what is under `key\shell` before Files changes it (once per place, also for users who turned
+/// the switch on before this place was added).
+#[cfg(windows)]
+fn backup_extra(name: &str, key: &str) -> Result<(), String> {
+    if reg::get(BACKUP, Some(&format!("{name}Saved"))).is_some() {
+        return Ok(());
+    }
+    let k = classes(key);
+    let shell = format!("{k}\\shell");
+    if !reg::exists(&k) {
+        reg::set(BACKUP, Some(&format!("{name}KeyNone")), "1")?;
+    } else if !reg::exists(&shell) {
+        reg::set(BACKUP, Some(&format!("{name}ShellKeyNone")), "1")?;
+    } else if let Some(v) = reg::get(&shell, None) {
+        reg::set(BACKUP, Some(&format!("{name}Shell")), &v)?;
+    }
+    reg::set(BACKUP, Some(&format!("{name}Saved")), "1")
+}
+
+/// Puts `key` back the way backup_extra found it. Without a backup, only Files's own verb is removed.
+#[cfg(windows)]
+fn restore_extra(name: &str, key: &str) -> Result<(), String> {
+    let k = classes(key);
+    let shell = format!("{k}\\shell");
+    reg::delete_tree(&format!("{shell}\\{VERB}"));
+    let saved = |s: &str| reg::get(BACKUP, Some(&format!("{name}{s}")));
+    if saved("Saved").is_none() {
+        if reg::get(&shell, None).is_some_and(|v| v == VERB) {
+            reg::delete_value(&shell, None);
+        }
+        return Ok(());
+    }
+    if saved("KeyNone").is_some() {
+        reg::delete_tree(&k);
+    } else if saved("ShellKeyNone").is_some() {
+        reg::delete_tree(&shell);
+    } else if let Some(v) = saved("Shell") {
+        reg::set(&shell, None, &v)?;
+    } else {
+        reg::delete_value(&shell, None);
+    }
+    Ok(())
+}
 
 #[cfg(windows)]
 mod reg {
@@ -220,6 +275,14 @@ pub fn enable() -> Result<Status, String> {
     }
     reg::set(&classes(WIN_E), None, &format!("\"{exe}\""))?;
     reg::set(&classes(WIN_E), Some("DelegateExecute"), "")?;
+    for (name, key, arg) in EXTRA_HOSTS {
+        backup_extra(name, key)?;
+        let verb = classes(&format!("{key}\\shell\\{VERB}"));
+        reg::set(&verb, None, "Open in Files")?;
+        reg::set(&verb, Some("Icon"), &format!("\"{exe}\",0"))?;
+        reg::set(&format!("{verb}\\command"), None, &format!("\"{exe}\"{arg}"))?;
+        reg::set(&classes(&format!("{key}\\shell")), None, VERB)?;
+    }
     notify_shell();
     Ok(status())
 }
@@ -242,6 +305,9 @@ pub fn disable() -> Result<Status, String> {
     } else {
         reg::set(&win_e, None, &reg::get(BACKUP, Some("WinECommand")).unwrap_or_default())?;
         reg::set(&win_e, Some("DelegateExecute"), &reg::get(BACKUP, Some("WinEDelegate")).unwrap_or_default())?;
+    }
+    for (name, key, _) in EXTRA_HOSTS {
+        restore_extra(name, key)?;
     }
     reg::delete_tree(BACKUP);
     notify_shell();
@@ -290,6 +356,7 @@ mod tests {
         assert_eq!(rel.paths, vec![d.clone()], "relative paths use the working folder");
         assert!(parse_args(&a(&["::{26EE0668-A00A-44D7-9371-BEB064C98683}"]), &tmp).explorer.is_some(), "Control Panel goes to Explorer");
         assert!(parse_args(&a(&["shell:Downloads"]), &tmp).explorer.is_some());
+        assert_eq!(parse_args(&a(&["/pc"]), &tmp).paths, vec!["::pc".to_string()], "the This PC icon opens the PC overview");
         assert!(parse_args(&a(&["C:\\no\\such\\folder"]), &tmp).explorer.is_some());
         assert_eq!(parse_args(&a(&["--broker-ish-flag", &d]), &tmp).paths, vec![d.clone()]);
         std::fs::remove_dir_all(&dir).ok();

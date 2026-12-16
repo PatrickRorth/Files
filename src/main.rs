@@ -4,23 +4,27 @@
 
 mod archive;
 mod broker;
+mod cloud;
 mod default_fm;
 mod forcedel;
 mod gitops;
 mod gitstat;
 mod queue;
+mod recycle;
 mod identity;
 mod network;
 mod notes;
 mod versions;
 mod shell;
+mod shellmenu;
 mod terminal;
 mod tools;
+mod install;
+mod update;
 
 use broker::Brokers;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -41,6 +45,8 @@ struct Entry {
     system: bool,
     readonly: bool,
     link: bool,
+    /// Only in the cloud: reading it downloads it.
+    cloud: bool,
 }
 
 #[derive(Serialize)]
@@ -100,6 +106,7 @@ fn friendly(e: io::Error) -> String {
         }
         Some(1311) => return "No sign-in server for this domain can be reached right now.".into(),
         Some(53) | Some(67) => return "Windows can't find that network location. Check the server and share name.".into(),
+        Some(32) | Some(33) => return "It's open in another program. Close it there, then try again.".into(),
         Some(1219) => return "You're already connected to this server with another user name. Use a tab with that identity instead.".into(),
         _ => {}
     }
@@ -139,6 +146,11 @@ fn lossy(p: &Path) -> String {
 fn make_entry(path: &Path) -> Option<Entry> {
     // Names ending in a dot or space only answer to their exact (verbatim) path.
     let sm = fs::symlink_metadata(path).or_else(|_| fs::symlink_metadata(forcedel::verbatim(path))).ok()?;
+    Some(entry_of(path, sm))
+}
+
+/// Same, when the item's own metadata (not what a link points to) is already known.
+fn entry_of(path: &Path, sm: fs::Metadata) -> Entry {
     let link = sm.file_type().is_symlink();
     let md = if link {
         fs::metadata(path).unwrap_or_else(|_| sm.clone())
@@ -151,7 +163,7 @@ fn make_entry(path: &Path) -> Option<Entry> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| lossy(path));
     let dir = md.is_dir();
-    Some(Entry {
+    Entry {
         hidden: a & 0x2 != 0 || (!cfg!(windows) && name.starts_with('.')),
         system: a & 0x4 != 0,
         readonly: md.permissions().readonly(),
@@ -159,10 +171,11 @@ fn make_entry(path: &Path) -> Option<Entry> {
         modified: millis(md.modified()),
         created: millis(md.created()),
         path: lossy(path),
+        cloud: cloud::only(&md),
         name,
         dir,
         link,
-    })
+    }
 }
 
 fn check_name(name: &str) -> Res<()> {
@@ -261,7 +274,13 @@ fn discard_replaced(p: &Path) -> Res<()> {
     }
     #[cfg(not(test))]
     {
-        trash::delete(p).map_err(|e| e.to_string())
+        trash::delete(p).map_err(|e| match forcedel::in_use(p) {
+            Some(f) => match recycle::programs(&f.to_string_lossy()) {
+                by if by.is_empty() => "it's open in another program".into(),
+                by => format!("it's open in {}", by.join(", ")),
+            },
+            None => e.to_string(),
+        })
     }
 }
 
@@ -299,6 +318,9 @@ fn name_of(p: &Path) -> Res<String> {
 
 /* ---------- listing ---------- */
 
+/// How many of the most recently changed files in a folder are looked up one by one (see `op_list_dir`).
+const CHECK_NEWEST: usize = 500;
+
 fn op_list_dir(path: &str) -> Res<Vec<Entry>> {
     // \\server lists its shares as folders.
     if let Some(server) = network::server_of(path) {
@@ -315,7 +337,21 @@ fn op_list_dir(path: &str) -> Res<Vec<Entry>> {
             None => return Err(friendly(e)),
         },
     };
-    Ok(rd.flatten().filter_map(|e| make_entry(&e.path())).collect())
+    // Windows hands out every item's details along with its name, so a big folder needs no lookup per item.
+    // Those details lag behind for a file that a program is still writing to, so the newest files are looked up.
+    let mut items: Vec<(PathBuf, fs::Metadata)> = rd.flatten().filter_map(|e| Some((e.path(), e.metadata().ok()?))).collect();
+    if items.len() > CHECK_NEWEST {
+        let newest = |m: &fs::Metadata| m.modified().ok().max(m.created().ok());
+        items.select_nth_unstable_by(CHECK_NEWEST, |a, b| newest(&b.1).cmp(&newest(&a.1)));
+    }
+    Ok(items
+        .into_iter()
+        .enumerate()
+        .map(|(i, (p, m))| {
+            let fresh = if i < CHECK_NEWEST && !m.is_dir() { fs::symlink_metadata(forcedel::verbatim(&p)).ok() } else { None };
+            entry_of(&p, fresh.unwrap_or(m))
+        })
+        .collect())
 }
 
 fn share_entry(server: &str, sh: network::Share) -> Entry {
@@ -330,6 +366,7 @@ fn share_entry(server: &str, sh: network::Share) -> Entry {
         system: false,
         readonly: false,
         link: false,
+        cloud: false,
     }
 }
 
@@ -347,6 +384,7 @@ fn zip_entry(base: &str, it: &archive::Item) -> Entry {
         system: false,
         readonly: true,
         link: false,
+        cloud: false,
     }
 }
 
@@ -356,7 +394,7 @@ fn op_stat_many(paths: &[String]) -> Vec<Entry> {
         .filter_map(|p| {
             if let Some(server) = network::server_of(p) {
                 let name = server.to_string();
-                return Some(Entry { path: format!("\\\\{name}"), name, dir: true, size: 0, modified: 0.0, created: 0.0, hidden: false, system: false, readonly: true, link: false });
+                return Some(Entry { path: format!("\\\\{name}"), name, dir: true, size: 0, modified: 0.0, created: 0.0, hidden: false, system: false, readonly: true, link: false, cloud: false });
             }
             make_entry(Path::new(p)).or_else(|| {
                 let (zip, inner) = archive::split(p)?;
@@ -677,14 +715,27 @@ fn op_create_file(parent: String, name: String) -> Res<String> {
     Ok(lossy(&target))
 }
 
+/// Moves items to the Recycle Bin; fails with a message that names what stayed and why.
 #[tauri::command]
 async fn trash_items(paths: Vec<String>) -> Res<()> {
-    blocking(move || {
-        trash::delete_all(&paths).map_err(|_| {
-            "Windows couldn't move this to the Recycle Bin. That happens with very long paths, names ending in a dot or space, and files that are open in a program.".to_string()
-        })
-    })
-    .await
+    blocking(move || recycled(&paths)).await
+}
+
+fn recycled(paths: &[String]) -> Res<()> {
+    let left = recycle::recycle(paths);
+    if left.is_empty() { Ok(()) } else { Err(recycle::message(&left)) }
+}
+
+/// Same, but returns what stayed and why, so the window can say which program has it open.
+#[tauri::command]
+async fn trash_try(paths: Vec<String>) -> Res<Vec<recycle::Left>> {
+    blocking(move || Ok(recycle::recycle(&paths))).await
+}
+
+/// Names of the programs that have each of these files open.
+#[tauri::command]
+async fn programs_using(paths: Vec<String>) -> Res<Vec<Vec<String>>> {
+    blocking(move || Ok(paths.iter().map(|p| recycle::programs(p)).collect())).await
 }
 
 fn op_delete(paths: Vec<String>) -> Res<()> {
@@ -827,7 +878,7 @@ async fn trash_items_ids(paths: Vec<String>) -> Res<Vec<String>> {
     blocking(move || {
         #[cfg(windows)]
         let before: std::collections::HashSet<_> = trash::os_limited::list().map_err(|e| e.to_string())?.into_iter().map(|it| it.id).collect();
-        trash::delete_all(&paths).map_err(|e| format!("Couldn't move to the Recycle Bin: {e}"))?;
+        recycled(&paths)?;
         #[cfg(windows)]
         {
             Ok(trash::os_limited::list()
@@ -896,42 +947,13 @@ fn op_folder_size(path: String) -> Res<FolderSize> {
     }
 }
 
+/// Search by name in one go, for tabs with a saved identity and the pane you aren't in: at most 1,000 items and
+/// 8 seconds. The open tab uses `name_search`, which shows results along the way.
 fn op_search(root: String, query: String, show_hidden: bool) -> Res<Vec<Entry>> {
-    {
-        const SKIP: [&str; 5] = ["node_modules", ".git", "$recycle.bin", "system volume information", "winsxs"];
-        let terms: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
-        if terms.is_empty() {
-            return Ok(Vec::new());
-        }
-        let start = Instant::now();
-        let mut out = Vec::new();
-        let mut queue = VecDeque::from([PathBuf::from(&root)]);
-        while let Some(dir) = queue.pop_front() {
-            if out.len() >= 1000 || start.elapsed() > Duration::from_secs(8) {
-                break;
-            }
-            let Ok(rd) = fs::read_dir(&dir) else { continue };
-            for e in rd.flatten() {
-                let name = e.file_name().to_string_lossy().to_lowercase();
-                let Ok(ft) = e.file_type() else { continue };
-                let hidden = e.metadata().map(|m| attrs(&m) & 0x6 != 0).unwrap_or(false)
-                    || (!cfg!(windows) && name.starts_with('.'));
-                if hidden && !show_hidden {
-                    continue;
-                }
-                let path = e.path();
-                if terms.iter().all(|t| name.contains(t.as_str())) {
-                    if let Some(en) = make_entry(&path) {
-                        out.push(en);
-                    }
-                }
-                if ft.is_dir() && !ft.is_symlink() && !SKIP.contains(&name.as_str()) {
-                    queue.push_back(path);
-                }
-            }
-        }
-        Ok(out)
-    }
+    let o = tools::names::Options { root: &root, query: &query, show_hidden, max: 1000, time: Some(Duration::from_secs(8)) };
+    let mut out = Vec::new();
+    tools::names::search(&o, &std::sync::atomic::AtomicBool::new(false), &mut |_, _| {}, &mut |found| out.extend(found));
+    Ok(out)
 }
 
 /// Copies a file to a private temporary folder so it can be opened by its app as you, even when only
@@ -1227,13 +1249,14 @@ async fn tool_dupes_scan(
     jobs: tauri::State<'_, tools::jobs::Jobs>,
     path: String,
     min_size: u64,
+    include_cloud: bool,
     job: u64,
 ) -> Res<tools::dupes::DupResult> {
     let jobs = jobs.inner().clone();
     let flag = jobs.start(job);
     let r = blocking(move || {
         let mut rep = tools::jobs::Reporter::new(Some(app), job);
-        tools::dupes::find(&path, min_size, &flag, &mut rep)
+        tools::dupes::find(&path, min_size, include_cloud, &flag, &mut rep)
     })
     .await;
     jobs.finish(job);
@@ -1305,6 +1328,25 @@ async fn grep_search(app: tauri::AppHandle, jobs: tauri::State<'_, tools::jobs::
                 let _ = app2.emit("grep-hits", json!({"job": job, "hits": hits}));
             },
         )
+    })
+    .await;
+    jobs.finish(job);
+    r
+}
+
+/// Search by name; sends what it finds along the way as `name-hits` events and stops on `tool_cancel`.
+#[tauri::command]
+async fn name_search(app: tauri::AppHandle, jobs: tauri::State<'_, tools::jobs::Jobs>, root: String, query: String, show_hidden: bool, job: u64) -> Res<tools::names::Summary> {
+    let jobs = jobs.inner().clone();
+    let flag = jobs.start(job);
+    let r = blocking(move || {
+        use tauri::Emitter;
+        let app2 = app.clone();
+        let mut rep = tools::jobs::Reporter::new(Some(app), job);
+        let o = tools::names::Options { root: &root, query: &query, show_hidden, max: 5000, time: None };
+        Ok(tools::names::search(&o, &flag, &mut |n, folder| rep.report(n, 0, folder), &mut |hits| {
+            let _ = app2.emit("name-hits", json!({"job": job, "hits": hits}));
+        }))
     })
     .await;
     jobs.finish(job);
@@ -1835,6 +1877,13 @@ fn queue_add(app: tauri::AppHandle, q: tauri::State<'_, queue::Queue>, paths: Ve
     q.add_with(paths, dest, &kind, verify.unwrap_or(false))
 }
 
+/// Tries again what was open in a program when that job ran. Returns the new job, or None if there is nothing to try.
+#[tauri::command]
+fn queue_retry(app: tauri::AppHandle, q: tauri::State<'_, queue::Queue>, id: u64) -> Option<u64> {
+    q.set_app(app);
+    q.retry(id)
+}
+
 #[tauri::command]
 fn queue_list(q: tauri::State<'_, queue::Queue>) -> Vec<queue::Job> {
     q.list()
@@ -1955,7 +2004,7 @@ fn watch_dir(app: tauri::AppHandle, state: tauri::State<'_, Watch>, path: Option
 
 /* ---------- Explorer right-click menu ---------- */
 
-struct ShellMenu(std::sync::Mutex<std::sync::mpsc::Sender<shell::Job>>);
+struct ShellMenu(std::sync::Arc<shellmenu::Menus>);
 
 fn hwnd_of(window: &tauri::WebviewWindow) -> Res<isize> {
     window.hwnd().map(|h| h.0 as isize).map_err(|e| e.to_string())
@@ -1965,14 +2014,8 @@ fn hwnd_of(window: &tauri::WebviewWindow) -> Res<isize> {
 #[tauri::command]
 async fn shell_menu(window: tauri::WebviewWindow, state: tauri::State<'_, ShellMenu>, paths: Vec<String>, background: bool) -> Res<Vec<shell::ShellItem>> {
     let hwnd = hwnd_of(&window)?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .send(shell::Job::Menu { paths, background, hwnd, reply: tx })
-        .map_err(|e| e.to_string())?;
-    blocking(move || rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "Windows took too long to build the menu.".to_string())?).await
+    let menus = state.0.clone();
+    blocking(move || menus.menu(&paths, background, hwnd)).await
 }
 
 /// Where a .lnk shortcut points (used to open folder shortcuts inside Files).
@@ -1981,18 +2024,12 @@ async fn resolve_link(path: String) -> Res<Option<String>> {
     blocking(move || shell::resolve_link(&path)).await
 }
 
-/// Runs an item from the last menu built by `shell_menu`.
+/// Runs an item from a menu built by `shell_menu`.
 #[tauri::command]
 async fn shell_invoke(window: tauri::WebviewWindow, state: tauri::State<'_, ShellMenu>, id: u32) -> Res<()> {
     let hwnd = hwnd_of(&window)?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .send(shell::Job::Invoke { id, hwnd, reply: tx })
-        .map_err(|e| e.to_string())?;
-    blocking(move || rx.recv_timeout(Duration::from_secs(120)).map_err(|_| "Windows didn't finish that action.".to_string())?).await
+    let menus = state.0.clone();
+    blocking(move || menus.invoke(id, hwnd)).await
 }
 
 fn main() {
@@ -2020,6 +2057,15 @@ fn main() {
         }
         return;
     }
+    // Turns "Use Files instead of File Explorer" on or off from a terminal: files.exe --default-fm on|off
+    if args.len() >= 3 && args[1] == "--default-fm" {
+        let r = if args[2] == "on" { default_fm::enable() } else { default_fm::disable() };
+        match r {
+            Ok(s) => println!("enabled={}", s.enabled),
+            Err(e) => println!("error: {e}"),
+        }
+        return;
+    }
     if args.len() >= 3 && args[1] == "--trust-test" {
         trust_cloud_download(&args[2]);
         return;
@@ -2039,13 +2085,15 @@ fn main() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| open_in_running(app, argv, cwd)));
     }
     builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Pending::default())
         .manage(StartRequest(std::sync::Mutex::new(Some(request))))
         .manage(queue::Queue::default())
         .manage(Watch(std::sync::Mutex::new(None)))
         .manage(Brokers::default())
         .manage(tools::jobs::Jobs::default())
         .manage(tools::sizemap::Scans::default())
-        .manage(ShellMenu(std::sync::Mutex::new(shell::spawn_menu_thread())))
+        .manage(ShellMenu(std::sync::Arc::new(shellmenu::Menus::new(shell::windows_menu, Default::default()))))
         // Thumbnails: <img src="http://thumb.localhost/<encoded path>?s=256">
         .register_asynchronous_uri_scheme_protocol("thumb", move |_ctx, request, responder| {
             let uri = request.uri();
@@ -2079,6 +2127,17 @@ fn main() {
             };
             let _ = thumbs.send(job);
         })
+        // The window is made here rather than from tauri.conf.json ("create": false), so that its storage can move to the
+        // settings folder the installer was given (Settings=).
+        .setup(|app| {
+            let conf = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("No main window in tauri.conf.json")?;
+            let mut w = tauri::WebviewWindowBuilder::from_config(app.handle(), &conf)?;
+            if let Some(d) = install::webview_dir() {
+                w = w.data_directory(d);
+            }
+            w.build()?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             shell_menu,
             shell_invoke,
@@ -2101,6 +2160,8 @@ fn main() {
             create_folder,
             create_file,
             trash_items,
+            trash_try,
+            programs_using,
             delete_items,
             copy_items,
             move_items,
@@ -2142,6 +2203,7 @@ fn main() {
             net_map,
             net_unmap,
             grep_search,
+            name_search,
             attrs_info,
             git_status,
             versions_list,
@@ -2185,6 +2247,10 @@ fn main() {
             default_fm_set,
             open_in_explorer,
             queue_add,
+            queue_retry,
+            update::update_check,
+            update::update_install,
+            update::install_info,
             queue_list,
             queue_pause,
             queue_cancel,
@@ -2193,4 +2259,67 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Files");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("files-list-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn list(d: &Path) -> std::collections::HashMap<String, Entry> {
+        op_list_dir(&d.to_string_lossy()).unwrap().into_iter().map(|e| (e.name.clone(), e)).collect()
+    }
+
+    /// Windows' folder listing lags behind for a file that is still being written; the list must not.
+    #[test]
+    fn a_file_still_being_written_shows_its_real_size() {
+        use std::io::Write;
+        let d = temp("growing");
+        for i in 0..CHECK_NEWEST + 100 {
+            fs::write(d.join(format!("{i}.txt")), b"x").unwrap();
+        }
+        let mut f = fs::File::create(d.join("growing.bin")).unwrap();
+        for n in 1..=3u64 {
+            f.write_all(&[1u8; 100_000]).unwrap();
+            assert_eq!(list(&d)["growing.bin"].size, n * 100_000);
+        }
+        drop(f);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The fast listing says the same as looking every item up.
+    #[test]
+    fn listing_matches_looking_each_item_up() {
+        let d = temp("same");
+        fs::create_dir(d.join("folder")).unwrap();
+        fs::write(d.join("folder").join("inside.txt"), b"12345").unwrap();
+        for i in 0..CHECK_NEWEST + 100 {
+            fs::write(d.join(format!("file {i}.txt")), vec![b'x'; i]).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            fs::write(forcedel::verbatim(&d.join("dot.")), b"abc").unwrap();
+            let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(d.join("junction")).arg(d.join("folder")).output().unwrap();
+            assert!(made.status.success());
+        }
+        let got = list(&d);
+        assert_eq!(got.len(), fs::read_dir(&d).unwrap().count());
+        for (name, e) in &got {
+            let want = make_entry(&d.join(name)).unwrap();
+            assert_eq!(serde_json::to_value(e).unwrap(), serde_json::to_value(&want).unwrap(), "{name}");
+        }
+        #[cfg(windows)]
+        {
+            assert!(got["junction"].link && got["junction"].dir);
+            assert_eq!(got["dot."].size, 3);
+            let _ = fs::remove_dir(d.join("junction"));
+        }
+        let _ = fs::remove_dir_all(forcedel::verbatim(&d));
+    }
 }

@@ -11,6 +11,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Files",
         "width": 1280,
         "height": 820,
@@ -33,6 +34,22 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["icons/icon.png", "icons/icon.ico"]
+    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": {
+        "template": "installer/installer.nsi",
+        "installMode": "both"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE3MjZCMzQwQjVDNDY1OTYKUldTV1pjUzFRTE1tcDFMbFpoZmZ6d3REdlVjcWw0QXJscmhoZzAzNmZZZWdlQ28zNDF4TWc4MFEK",
+      "endpoints": ["https://github.com/PatrickRorth/Files/releases/latest/download/latest.json"],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

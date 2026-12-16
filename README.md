@@ -16,11 +16,13 @@ cargo build --release
 
 ## Install on another PC
 
-Build the installer (needs `cargo install tauri-cli`):
+Build the installer (needs `cargo install tauri-cli --locked`, and Node.js 22 or newer for the tests):
 
 ```powershell
 .\scripts\build-installer.ps1
 ```
+
+It runs all tests first (a few minutes). If one fails, no installer is made and the version stays as it was.
 
 Every run raises the build number (the last part of the version: 0.2.1 → 0.2.2), writes it to `Cargo.toml` and
 `tauri.conf.json`, builds, and puts `Files_x64_EN_<version>.exe` (about 3.5 MB) on the Desktop, removing older ones.
@@ -29,12 +31,73 @@ the other PC and run it. It installs for the current user without admin rights, 
 shortcut, and can be removed from Settings → Apps. Windows 10 and 11 already have the WebView2 runtime Files needs.
 Settings, saved identities and Robocopy jobs stay on each PC.
 
+### Updates
+
+Files checks GitHub once a day for a newer release (Settings → About, where you can also turn it off or check now).
+Nothing is installed until you click **Install**; Files then closes, installs and opens again. Every installer is
+signed, and Files only installs one whose signature matches the key built into it.
+
+Without internet, the installer itself is the update. Copy a newer one to the PC (a USB stick, a share) and
+double-click it: if an older Files is installed, it updates without any questions, keeps settings and shortcuts,
+and opens Files again. Or run it silently, for example from SCCM, Intune or a script:
+
+```powershell
+.\Files_x64_EN_0.2.8.exe /S
+```
+
+`/S` installs or updates without any window (a running Files is closed first); add `/R` to start Files again
+afterwards. The exit code is 0 when it worked and 2 when a choice below was wrong or needs administrator rights.
+
+### Choices when installing
+
+Add any of these to the installer's command line (written `name="value"`, in any case):
+
+| Choice | What it does |
+|---|---|
+| `Users="1"` | Only for the person installing (the default), in `%LOCALAPPDATA%\Programs\Files`. No admin rights. |
+| `Users="2"` | For everyone on the PC, in Program Files. Needs administrator rights (SCCM as SYSTEM has them). |
+| `D="C:\Programmer"` | Installs in `C:\Programmer\Files` (a folder already called `Files` is used as it is). |
+| `Settings="D:\Settings"` | Keeps settings in `D:\Settings\Files`, a hidden folder. `%USERNAME%` and other variables work. |
+| `Updates="0"` | Files doesn't look for updates; `Updates="1"` turns it back on (the default). |
+
+```powershell
+.\Files_x64_EN_0.2.8.exe /S Users="2" D="C:\Programmer" Settings="D:\Settings\%USERNAME%" Updates="0"
+```
+
+`Settings` and `Updates` are kept in `files.ini` next to `files.exe`, and an update that doesn't give them keeps
+what was chosen. An update without `Users` follows the Files that is installed; one installed for everyone is only
+updated by an administrator, and Files says so in Settings › About instead of offering updates. Moving settings
+with `Settings=` starts with fresh settings; nothing is copied from the old place. The installer is
+`installer/installer.nsi`: Tauri's template with the changes marked "Files:".
+
+To publish an update, build with `-Publish` (needs `gh auth login`); it makes a GitHub release with the installer,
+its signature and the `latest.json` that Files asks for:
+
+```powershell
+.\scripts\build-installer.ps1 -Publish -Notes "What changed"
+```
+
+The signing key is `%USERPROFILE%\.tauri\files-updates.key`, outside the repo. Keep a backup of it: installed copies
+only accept updates signed with this key, so without it they have to be reinstalled by hand.
+
 If the project lives in a synced folder (OneDrive, Dropbox), keep the build output elsewhere with a local `.cargo/config.toml` (it is git-ignored):
 
 ```toml
 [build]
 target-dir = "C:/Users/<you>/AppData/Local/files-build"
 ```
+
+Run all tests (needs Node.js 22 or newer for the window tests):
+
+```powershell
+.\scripts\test.ps1
+```
+
+The window tests in `tests/ui` start the real app in a window of its own, with its own settings, and use it with mouse
+and keyboard in a throwaway folder. They take about a minute and a half. A window opens five times and may come to the
+front, so don't type in it. A Files that is already open is left alone. The tests never use your clipboard, open a program or touch what else is in the Recycle Bin. `.\scripts\test.ps1
+-Window -Name "rename"` runs only some of them. To try a changed `ui/index.html` without building, run
+`$env:FILES_UI = "ui/index.html"; node --test --test-concurrency=1 "tests/ui/*.test.mjs"`.
 
 ## Layout
 
@@ -45,10 +108,19 @@ target-dir = "C:/Users/<you>/AppData/Local/files-build"
 
 ## Use Files instead of File Explorer
 
-Settings → **Default file manager** → *Open folders in Files*. Double-clicking a folder or drive and Win+E then open
-Files (in the running window, as a new tab). Control Panel and other special places still open in File Explorer.
+Settings → **Default file manager** → *Use Files instead of File Explorer*. Opening File Explorer (the taskbar
+icon, Start, Win+E), the This PC and Home icons, and double-clicking a folder or drive then open Files (in the running
+window, as a new tab). Control Panel, the Recycle Bin and other special places still open in File Explorer.
 Turning it off restores File Explorer exactly; [docs/restore-explorer.reg](docs/restore-explorer.reg) does the same by
-double-click. `files.exe <folder>` and `files.exe /select,<file>` work like `explorer.exe`.
+double-click, and `files.exe --default-fm on|off` from a terminal. `files.exe <folder>` and `files.exe /select,<file>`
+work like `explorer.exe`.
+
+## Big folders
+
+A folder with more than 500 items draws only the rows on screen, in the icon and details views, so 10,000 files
+open and refresh in about 0.1 s. The scroll bar, Home, End, Ctrl+A and Shift-selections still cover all of them.
+Content search results with a line of text and the column view draw everything (the column view up to 3,000 per
+column), as before.
 
 ## Copy queue
 
@@ -57,6 +129,15 @@ Stop. When a name already exists, Files shows both files' size and date and asks
 Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the job. Errors don't stop the job;
 it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
 their window.
+
+Jobs that use different disks run at the same time, so a copy to a USB stick doesn't wait for one between two
+other disks. Jobs that share a disk wait their turn, in the order they were started. Two drive letters on one
+physical disk count as one disk, and a network path counts as its server.
+
+A file that is open in a program is named together with that program, with **Who is using this?** and **Try again**,
+which takes only the files that were open. A file that can't be moved stays where it was, without a copy in the new
+place, and one that can't be replaced is left as it is. Robocopy, ZIP files and tabs with a saved identity show
+the error without Try again.
 
 **Check copies** (Settings → Copy and move) reads each copied file back and compares it with the original. A
 file that doesn't match is removed and listed as an error, and a move keeps the original. It takes about twice
@@ -97,6 +178,12 @@ the tab works.
 Delete permanently (Shift+Del) also removes what Windows' own delete refuses: very long paths, names ending in
 a dot or space, read-only and system files. If the Recycle Bin refuses something, Files offers to delete it
 permanently. Files that are open in a program are listed with "Who is using this?" and Try again.
+
+## Search by name
+
+Type in the search box (Ctrl+F) to search names in the open folder and everything below it. Results show as they are
+found, up to 5,000, and Stop ends the search and keeps what it found. `node_modules`, `.git`, `WinSxS` and the Recycle
+Bin are not searched. F5 searches again.
 
 ## Search inside files
 
@@ -212,6 +299,7 @@ How they are built, and the progress log, is in [docs/TOOLS-PLAN.md](docs/TOOLS-
 | Ctrl+F | Search this folder and its subfolders |
 | Ctrl+Shift+F | Search inside files |
 | Ctrl+T / Ctrl+W / Ctrl+Tab | New tab / close tab / next tab |
+| Ctrl+Shift+T | Reopen the tab you closed last (with its history and split view); again for the one before |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
 | Ctrl+D | Duplicate |
 | Ctrl+Z / Ctrl+Y | Undo / redo the last 50 renames, moves, copies, new items and Recycle Bin moves |
@@ -220,7 +308,8 @@ How they are built, and the progress log, is in [docs/TOOLS-PLAN.md](docs/TOOLS-
 | Del / Shift+Del | Recycle Bin / delete permanently |
 | Ctrl+Shift+N | New folder |
 | Ctrl+H | Show or hide hidden items |
-| Ctrl+1 / 2 / 3 | Icons / details / columns |
+| Ctrl+1 / 2 / 3 | Icons / details / columns. A folder keeps the view you pick there; other folders keep the tab's view |
+| Home / End, Shift+Home / Shift+End | First / last item; with Shift, select up to it |
 | S, 1–6 | Star, toggle a tag |
 | F5 | Refresh |
 | Ctrl+Shift+S | Split the view into two panes, or close the other pane |

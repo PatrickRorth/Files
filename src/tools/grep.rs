@@ -24,6 +24,8 @@ pub struct Options {
     /// Milliseconds since 1970; 0 = any date.
     pub modified_after: f64,
     pub show_hidden: bool,
+    /// Also read files that are only in the cloud, which downloads them.
+    pub include_cloud: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -53,6 +55,9 @@ pub struct Summary {
     pub scanned: u64,
     pub matched: u64,
     pub skipped: u64,
+    /// Text files and documents that are only in the cloud and were left out, and their size.
+    pub cloud: u64,
+    pub cloud_bytes: u64,
     pub cancelled: bool,
     /// Stopped at the result limit.
     pub limited: bool,
@@ -230,13 +235,27 @@ fn attrs(_: &std::fs::Metadata) -> u32 {
     0
 }
 
+enum Skip {
+    Unreadable,
+    Cloud,
+}
+
 /// Reads and matches one file.
-fn check(p: &Path, md: &std::fs::Metadata, o: &Options, query: &str) -> Result<Option<Hit>, ()> {
+fn check(p: &Path, md: &std::fs::Metadata, o: &Options, query: &str) -> Result<Option<Hit>, Skip> {
     let is_doc = DOCS.contains(&ext_of(p).as_str());
     if md.len() > if is_doc { MAX_DOC } else { MAX_TEXT } {
-        return Err(());
+        return Err(Skip::Unreadable);
     }
-    let text = if is_doc { doc_text(p) } else { std::fs::read(p).ok().and_then(|b| decode(&b)) }.ok_or(())?;
+    if crate::cloud::only(md) {
+        // Only types that hold text are worth a download; pictures and programs would be skipped after it anyway.
+        if !["text", "docs", "logs", "scripts"].iter().any(|k| wanted(p, k)) {
+            return Err(Skip::Unreadable);
+        }
+        if !o.include_cloud {
+            return Err(Skip::Cloud);
+        }
+    }
+    let text = if is_doc { doc_text(p) } else { std::fs::read(p).ok().and_then(|b| decode(&b)) }.ok_or(Skip::Unreadable)?;
     let Some((line_no, line, count)) = find(&text, query, o.case_sensitive) else { return Ok(None) };
     let a = attrs(md);
     Ok(Some(Hit {
@@ -270,6 +289,7 @@ pub fn search(o: &Options, flag: &AtomicBool, progress: &mut dyn FnMut(u64, &str
     let scanned = AtomicU64::new(0);
     let skipped = AtomicU64::new(0);
     let matched = AtomicU64::new(0);
+    let (cloud, cloud_bytes) = (AtomicU64::new(0), AtomicU64::new(0));
     let folder = Mutex::new(String::new());
     let (work_tx, work_rx) = mpsc::sync_channel::<(PathBuf, std::fs::Metadata)>(4096);
     let work_rx = Mutex::new(work_rx);
@@ -319,7 +339,7 @@ pub fn search(o: &Options, flag: &AtomicBool, progress: &mut dyn FnMut(u64, &str
         // Readers.
         for _ in 0..4 {
             let hit_tx = hit_tx.clone();
-            let (work_rx, scanned, skipped, matched, query) = (&work_rx, &scanned, &skipped, &matched, &query);
+            let (work_rx, scanned, skipped, matched, query, cloud, cloud_bytes) = (&work_rx, &scanned, &skipped, &matched, &query, &cloud, &cloud_bytes);
             sc.spawn(move || loop {
                 let next = work_rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
                 let Ok((p, md)) = next else { break };
@@ -332,8 +352,13 @@ pub fn search(o: &Options, flag: &AtomicBool, progress: &mut dyn FnMut(u64, &str
                         let _ = hit_tx.send(h);
                     }
                     Ok(None) => {}
-                    Err(()) => {
+                    Err(Skip::Unreadable) => {
                         skipped.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(Skip::Cloud) => {
+                        cloud.fetch_add(1, Ordering::Relaxed);
+                        cloud_bytes.fetch_add(md.len(), Ordering::Relaxed);
+                        continue;
                     }
                 }
                 scanned.fetch_add(1, Ordering::Relaxed);
@@ -364,6 +389,8 @@ pub fn search(o: &Options, flag: &AtomicBool, progress: &mut dyn FnMut(u64, &str
     });
     sum.scanned = scanned.load(Ordering::Relaxed);
     sum.skipped = skipped.load(Ordering::Relaxed);
+    sum.cloud = cloud.load(Ordering::Relaxed);
+    sum.cloud_bytes = cloud_bytes.load(Ordering::Relaxed);
     sum.matched = matched.load(Ordering::Relaxed);
     sum.cancelled = cancelled(flag);
     sum.limited = sum.matched >= MAX_HITS;
@@ -417,6 +444,16 @@ mod tests {
         let mut got2 = Vec::new();
         search(&o2, &flag, &mut |_, _| {}, &mut |b| got2.extend(b)).unwrap();
         assert_eq!(got2.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), vec!["a.ps1"]);
+        // Only in the cloud: counted, not read, unless asked for. Types without text are never fetched.
+        #[cfg(windows)]
+        {
+            crate::cloud::mark(&d.join("a.ps1"), true);
+            crate::cloud::mark(&d.join("bin.dat"), true);
+            let s = search(&o, &flag, &mut |_, _| {}, &mut |_| {}).unwrap();
+            assert_eq!((s.matched, s.cloud, s.cloud_bytes), (300, 1, 22));
+            let s = search(&Options { include_cloud: true, ..o.clone() }, &flag, &mut |_, _| {}, &mut |_| {}).unwrap();
+            assert_eq!((s.matched, s.cloud), (301, 0));
+        }
         flag.store(true, Ordering::Relaxed);
         let s3 = search(&o, &flag, &mut |_, _| {}, &mut |_| {}).unwrap();
         assert!(s3.cancelled);

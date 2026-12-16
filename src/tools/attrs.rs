@@ -77,7 +77,7 @@ pub fn info(paths: &[String]) -> Vec<Info> {
                         archive: a & ARC != 0,
                         created: ms(md.created()),
                         modified: ms(md.modified()),
-                        taken: if md.is_dir() { None } else { taken(&path) },
+                        taken: if md.is_dir() || crate::cloud::only(&md) { None } else { taken(&path) },
                         error: String::new(),
                     }
                 }

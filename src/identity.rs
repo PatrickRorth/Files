@@ -36,7 +36,7 @@ pub fn target(id: &str) -> String {
 }
 
 fn store_path() -> PathBuf {
-    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("Files").join("identities.json")
+    crate::install::data_dir().join("identities.json")
 }
 
 pub fn list() -> Vec<Identity> {

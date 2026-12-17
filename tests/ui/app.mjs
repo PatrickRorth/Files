@@ -238,7 +238,7 @@ export class App {
   /* ---------- around each test ---------- */
   /** Back to a clean start: one tab, no search, no window, the folder filled with `tree` again. */
   async reset(tree) {
-    await this.until(() => { const c = document.querySelector('#toolClose, #setClose, #mCancel, #cmCancel'); if (c && !document.querySelector('#modal').hidden) c.click(); return document.querySelector('#modal').hidden; }, 'windows to close');
+    await this.until(() => { const c = document.querySelector('#toolClose, #setClose, #mCancel, #cmCancel, #tagCancel'); if (c && !document.querySelector('#modal').hidden) c.click(); return document.querySelector('#modal').hidden; }, 'windows to close');
     await this.ev(() => document.querySelector('#main').focus());
     await this.key('Escape'); await this.key('Escape');
     if (await this.ev(() => !document.querySelector('#slot1').hidden)) await this.key('Ctrl+Shift+S');

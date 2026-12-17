@@ -109,6 +109,35 @@ test('right-click shows what you can do with a file', async () => {
   await app.until(() => !document.querySelector('.ctx'), 'the menu to close');
 });
 
+test('your own tags: make one, use it, rename it, keep it after a restart, delete it', async () => {
+  const side = () => document.querySelector('#side').innerText;
+  await app.item('cat.txt', {button:'right'});
+  await app.click('.ctx .mi', {text:'New tag'});
+  await app.dialog('New tag');
+  await app.type('Invoices');
+  await app.click('#tagForm [data-c="green"]');
+  await app.click('#tagForm button[type=submit]');
+  await app.noDialog();
+  await app.until(() => /Invoices\s*1/.test(document.querySelector('#side').innerText), 'the new tag in the sidebar, on one item');
+  await app.click('#side .sitem', {text:'Invoices', button:'right'});
+  await app.click('.ctx .mi', {text:'Edit tag'});
+  await app.dialog('Edit tag');
+  await app.ev(() => { document.querySelector('#tagName').value = ''; });
+  await app.type('Bills');
+  await app.click('#tagForm button[type=submit]');
+  await app.until(() => /Bills\s*1/.test(document.querySelector('#side').innerText) && !/Invoices/.test(document.querySelector('#side').innerText), 'the tag renamed');
+  await app.quit();
+  await app.launch();
+  await app.until(() => /Bills\s*1/.test(document.querySelector('#side').innerText), 'the tag after a restart');
+  await app.click('#side .sitem', {text:'Bills', button:'right'});
+  await app.click('.ctx .mi', {text:'Delete tag'});
+  assert.match(await app.dialog('Delete the tag'), /1 item will lose this tag/);
+  await app.click('#mOk');
+  await app.until(() => !/Bills/.test(document.querySelector('#side').innerText), 'the tag gone');
+  assert.equal(await app.ev(() => JSON.stringify(JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => localStorage.getItem(k).includes('"tagDefs"')))).tags).includes('tag-')), false, 'no item keeps the deleted tag');
+  assert.ok((await app.ev(side)).includes('Urgent'), 'the built-in tags are still there');
+});
+
 test('Files that only exist in the cloud aren’t opened until you ask', async () => {
   // Windows marks them "offline"; the mark is all Files has to go by.
   execFileSync('attrib', ['+O', path.join(app.dir, 'cat.txt')]);

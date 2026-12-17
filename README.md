@@ -223,6 +223,13 @@ The eye button next to Tools (the wrench) shows or hides hidden files: crossed o
 highlighted while they're shown (Ctrl+H does the same). The bottom of the sidebar has a row of tool icons (hover
 for the name), at first Previous versions, Notes and Compare folders. Pick which ones under Settings → Sidebar.
 
+## Tags
+
+Six tags come with Files. Make your own with **New tag…** under Tags in the sidebar or in an item's right-click
+menu (that one also puts the new tag on the item). Right-click a tag in the sidebar to rename it, change its color
+or delete it; deleting a tag only takes it off the items, the files aren't touched. Keys 1–9 toggle the first nine
+tags on the selection.
+
 ## Previous versions
 
 Right-click a file or folder → **Previous versions…** (or Tools → Previous versions for the open folder). Like
@@ -313,7 +320,7 @@ How they are built, and the progress log, is in [docs/TOOLS-PLAN.md](docs/TOOLS-
 | Ctrl+H | Show or hide hidden items |
 | Ctrl+1 / 2 / 3 | Icons / details / columns. A folder keeps the view you pick there; other folders keep the tab's view |
 | Home / End, Shift+Home / Shift+End | First / last item; with Shift, select up to it |
-| S, 1–6 | Star, toggle a tag |
+| S, 1–9 | Star, toggle one of the first nine tags |
 | F5 | Refresh |
 | Ctrl+Shift+S | Split the view into two panes, or close the other pane |
 | Tab / F6 | Switch between the two panes |

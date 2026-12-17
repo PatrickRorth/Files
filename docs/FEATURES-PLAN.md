@@ -398,3 +398,12 @@ Log:
     window like Settings > Apps (UAC, files and entry gone); the exact command above silent as administrator (exit 0,
     files.ini with Settings and Updates=0), then a silent uninstall (files and entry gone).
   - Not tested: an in-app update of a Files installed for everyone, SCCM as SYSTEM.
+- 2026-12-17: Your own tags, and every tool has its own icon.
+  - New tag… (sidebar, item right-click menu), and right-click a tag → Edit tag… (name, one of the six colors) or
+    Delete tag (takes it off every item, sends a pane showing it to This PC). The six built-in tags can be renamed,
+    recolored and deleted too; their ids stay their color, so tags saved before still match. Keys 1–9 instead of 1–6.
+  - Tool icons: Folder size map (treemap), Previous versions (history), Attributes and dates (calendar), Long path
+    checker (ruler), Permissions (key); before, three icons were shared by two or three tools.
+  - Tested: a window test makes a tag from the right-click menu on a file, renames it, finds it after a restart and
+    deletes it (the item loses it, the built-in tags stay). Looked at all 15 tool icons side by side.
+  - Not tested: more than nine tags in the sidebar, dragging files onto a tag you made.

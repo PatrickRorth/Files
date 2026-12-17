@@ -919,14 +919,22 @@ const ICONS = {
   lock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   wrench:'<path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8V20h3.2l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.6 2.6-2.4-.5-.5-2.4z"/>',
   shield:'<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
-  size:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'
+  size:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  treemap:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M11 3v18M11 12h10M16 12v9"/>',
+  ruler:'<path d="M3 16.5L16.5 3 21 7.5 7.5 21z"/><path d="M7.5 12l2 2M10.5 9l2 2M13.5 6l2 2"/>',
+  key:'<circle cx="8" cy="15.5" r="4"/><path d="M11 12.5L20 3.5M17 6.5l2.5 2.5M14.5 9l2 2"/>',
+  history:'<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 3.5v5h5M12 7.5V12l3 2"/>',
+  calendar:'<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'
 };
 const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-const TAGS = [
+// Tags the user can rename, recolor, delete and add to. The first six keep ids equal to their color, so tags saved before this still match.
+const DEFAULT_TAGS = [
   {id:'red', name:'Urgent'}, {id:'orange', name:'Travel'}, {id:'yellow', name:'In progress'},
   {id:'green', name:'Personal'}, {id:'blue', name:'Work'}, {id:'purple', name:'Reference'}
-];
+].map(t => ({...t, color:t.id}));
+const TAG_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
+let TAGS = DEFAULT_TAGS.map(t => ({...t}));
 const EXT = {};
 const addExt = (k, list) => list.split(' ').forEach(e => EXT[e] = k);
 addExt('image', 'jpg jpeg jfif png gif webp heic heif svg bmp tif tiff avif ico psd raw cr2 nef');
@@ -1124,7 +1132,7 @@ function applySettings(){
 function persist(){
   try {
     localStorage.setItem(KEY, JSON.stringify({settings:SET, view:S.view, sort:S.sort, preview:S.preview, hidden:S.hidden, pins:S.pins,
-      stars:S.stars, tags:S.tags, fviews:S.fviews, recent:S.recent.slice(0, 30), servers:S.servers, ...tabsState(), expanded:[...S.expanded].slice(0, 200), workspaces:S.workspaces, wsName:S.wsName}));
+      stars:S.stars, tags:S.tags, tagDefs:TAGS, fviews:S.fviews, recent:S.recent.slice(0, 30), servers:S.servers, ...tabsState(), expanded:[...S.expanded].slice(0, 200), workspaces:S.workspaces, wsName:S.wsName}));
   } catch {}
 }
 // The open tabs (with split views, views and identities) as plain data, for saving and for workspaces.
@@ -1158,7 +1166,8 @@ function restore(){
     if (typeof d.preview === 'boolean') S.preview = d.preview;
     S.expanded = new Set(Array.isArray(d.expanded) ? d.expanded : []);
     if (d.fviews && typeof d.fviews === 'object') S.fviews = Object.fromEntries(Object.entries(d.fviews).filter(([, v]) => ['grid','list','columns'].includes(v)));
-    S.hidden = !!d.hidden; S.pins = d.pins || []; S.stars = d.stars || {}; S.tags = d.tags || {}; S.recent = d.recent || []; S.servers = Array.isArray(d.servers) ? d.servers.filter(x => typeof x === 'string') : [];
+    S.hidden = !!d.hidden; S.pins = d.pins || []; S.stars = d.stars || {}; S.tags = d.tags || {};
+    if (Array.isArray(d.tagDefs)) TAGS = d.tagDefs.filter(t => t && typeof t.id === 'string' && typeof t.name === 'string' && TAG_COLORS.includes(t.color)); S.recent = d.recent || []; S.servers = Array.isArray(d.servers) ? d.servers.filter(x => typeof x === 'string') : [];
     S.workspaces = Array.isArray(d.workspaces) ? d.workspaces.filter(w => w && typeof w.name === 'string' && w.state) : [];
     S.wsName = typeof d.wsName === 'string' ? d.wsName : '';
     const ts = tabsFrom(d); if (ts){ S.tabs = ts.tabs; S.tab = ts.tab; }
@@ -1224,7 +1233,8 @@ function locIcon(loc){
   if (isPath(loc)){ if (isRoot(loc)) return 'drive'; const pl = S.places.find(p => samePath(p.path, loc)); if (pl) return PLACE_ICON[pl.id] || 'folder'; }
   return 'folder';
 }
-const tagDot = id => `<i class="tdot" style="background:var(--t-${id})"></i>`;
+const tagColor = id => (TAGS.find(t => t.id === id) || {color:'purple'}).color;
+const tagDot = id => `<i class="tdot" style="background:var(--t-${tagColor(id)})"></i>`;
 const tagsOf = p => S.tags[p] || [];
 
 /* ---------- Glyphs ---------- */
@@ -1550,7 +1560,8 @@ function renderSide(){
         row(RECENT, 'Recent folders', ic('clock'), {drop:false}) +
         row(STARRED, 'Starred', ic('star'), {extra:starCount ? `<span class="cnt">${starCount}</span>` : ''}) +
         row(TRASH, 'Recycle Bin', ic('trash'))) : ''}
-      ${SET.showTags ? group('tags', 'Tags', () => TAGS.map(t => { const n = Object.values(S.tags).filter(a => a.includes(t.id)).length; return row('::tag:' + t.id, t.name, tagDot(t.id), {extra:n ? `<span class="cnt">${n}</span>` : ''}); }).join('')) : ''}
+      ${SET.showTags ? group('tags', 'Tags', () => TAGS.map(t => { const n = Object.values(S.tags).filter(a => a.includes(t.id)).length; return row('::tag:' + t.id, t.name, tagDot(t.id), {extra:n ? `<span class="cnt">${n}</span>` : ''}); }).join('') +
+        `<button class="sitem" data-act="new-tag" style="padding-left:8px" title="Make a tag of your own. Right-click a tag to rename, recolor or delete it."><span class="tw none"></span>${ic('plus')}<span class="lb">New tag…</span></button>`) : ''}
     </nav>
     ${sideTools()}`;
   $('#side .side-scroll').scrollTop = scroll;
@@ -1870,7 +1881,7 @@ function renderPreview(){
     const t = T();
     if (isPath(t.loc) && !t.q && !S.error){ pv.innerHTML = head + `<div class="pv-body">${folderInfo({name:displayName(t.loc), path:t.loc, dir:true, drive:isRoot(t.loc) ? S.allDrives.find(d => samePath(d.path, t.loc)) : null}, true)}</div>`; return; }
     pv.innerHTML = head + `<div class="pv-body"><div class="pv-empty">${ic('panel')}<div>Select an item to see its details.</div>
-      <div class="kbdlist"><kbd>Ctrl+K</kbd><span>Go to anything</span><kbd>Ctrl+L</kbd><span>Type a path</span><kbd>F2</kbd><span>Rename</span><kbd>S</kbd><span>Star</span><kbd>1</kbd><span>to <kbd>6</kbd> Toggle a tag</span><kbd>Del</kbd><span>Move to Recycle Bin</span></div></div></div>`;
+      <div class="kbdlist"><kbd>Ctrl+K</kbd><span>Go to anything</span><kbd>Ctrl+L</kbd><span>Type a path</span><kbd>F2</kbd><span>Rename</span><kbd>S</kbd><span>Star</span><kbd>1</kbd><span>to <kbd>9</kbd> Toggle a tag</span><kbd>Del</kbd><span>Move to Recycle Bin</span></div></div></div>`;
     return;
   }
   if (sel.length > 1){
@@ -2275,6 +2286,47 @@ function toggleTag(es, tag){
   persist();
   if (T().loc === '::tag:' + tag) refresh({keep:true}); else render();
 }
+// New tag (t null) or edit one: a name and a color. after(tag) runs once a new tag is saved.
+function editTag(t, after){
+  hideMenu();
+  const m = $('#modal');
+  let color = t ? t.color : TAG_COLORS[TAGS.length % TAG_COLORS.length];
+  m.innerHTML = `<form class="modal idform" id="tagForm" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="tagTitle">
+    <h2 id="tagTitle">${t ? 'Edit tag' : 'New tag'}</h2>
+    <label>Name<input id="tagName" maxlength="40" value="${esc(t ? t.name : '')}" placeholder="Invoices"></label>
+    <label>Color<span class="colors">${TAG_COLORS.map(c => `<button type="button" data-c="${c}" style="background:var(--t-${c});color:var(--t-${c})" class="${c === color ? 'on' : ''}" aria-label="${c}"></button>`).join('')}</span></label>
+    <div class="row"><button type="button" class="btn" id="tagCancel">Cancel</button><button type="submit" class="btn primary">${t ? 'Save' : 'Add tag'}</button></div></form>`;
+  m.hidden = false;
+  m.onclick = e => {
+    if (e.target === m || e.target.closest('#tagCancel')){ closeModal(); return; }
+    const c = e.target.closest('[data-c]');
+    if (c){ color = c.dataset.c; m.querySelectorAll('.colors button').forEach(b => b.classList.toggle('on', b === c)); $('#tagName').focus(); }
+  };
+  $('#tagForm').onsubmit = ev => {
+    ev.preventDefault();
+    const name = $('#tagName').value.trim();
+    if (!name) return err('Give the tag a name.');
+    if (TAGS.some(x => x !== t && x.name.toLowerCase() === name.toLowerCase())) return err(`There is already a tag called “${name}”.`);
+    let tag = t;
+    if (t) Object.assign(t, {name, color});
+    else { tag = {id:'tag-' + Date.now().toString(36), name, color}; TAGS.push(tag); }
+    closeModal(); persist(); render(); renderSide();
+    toast(t ? `Saved tag “${name}”` : `Added tag “${name}”`);
+    if (!t && after) after(tag);
+  };
+  $('#tagName').focus();
+}
+function removeTag(t){
+  const n = Object.values(S.tags).filter(a => a.includes(t.id)).length;
+  modal({title:`Delete the tag “${t.name}”?`, body: n ? `${plural(n, 'item')} will lose this tag. The files themselves are not touched.` : 'No items have this tag.', confirm:'Delete tag', danger:true,
+    run: () => {
+      TAGS = TAGS.filter(x => x !== t);
+      for (const [p, a] of Object.entries(S.tags)){ const b = a.filter(x => x !== t.id); if (b.length) S.tags[p] = b; else delete S.tags[p]; }
+      allPanes().forEach(x => { if (x.loc === '::tag:' + t.id) x.loc = PC; });
+      persist(); refresh(); renderSide();
+      toast(`Deleted tag “${t.name}”`);
+    }});
+}
 function pinToggle(p){
   const i = S.pins.findIndex(x => samePath(x, p));
   if (i >= 0) S.pins.splice(i, 1); else S.pins.push(p);
@@ -2374,7 +2426,7 @@ function showMenu(x, y, items, level = 0, anchor = null){
     if (it === '-') return '<div class="msep"></div>';
     if (it.header) return `<div class="mlabel">${esc(it.label)}</div>`;
     if (it.loading) return `<div class="mload"><span class="spin"></span>${esc(it.label)}</div>`;
-    if (it.tags) return `<div class="mtags">${TAGS.map(t => `<button style="background:var(--t-${t.id});color:var(--t-${t.id})" class="${it.es.every(e => tagsOf(e.path).includes(t.id)) ? 'on' : ''}" data-mtag="${t.id}" title="${t.name}" aria-label="Tag ${t.name}"></button>`).join('')}</div>`;
+    if (it.tags) return `<div class="mtags">${TAGS.map(t => `<button style="background:var(--t-${t.color});color:var(--t-${t.color})" class="${it.es.every(e => tagsOf(e.path).includes(t.id)) ? 'on' : ''}" data-mtag="${t.id}" title="${t.name}" aria-label="Tag ${t.name}"></button>`).join('')}</div>`;
     const sub = it.children && it.children.length;
     return `<button class="mi${it.danger ? ' danger' : ''}" data-mi="${i}" ${it.disabled ? 'disabled' : ''} role="menuitem"${sub ? ' aria-haspopup="true"' : ''}>${it.html || ic(it.icon || 'check', it.icon ? '' : 'blank')}<span>${esc(it.label)}</span>${it.kbd ? `<kbd>${it.kbd}</kbd>` : ''}${sub ? `<span class="mchev">${ic('fwd')}</span>` : ''}</button>`;
   }).join('');
@@ -2565,7 +2617,7 @@ function buildItemMenu(es, sh){
   // Organize
   items.push({label: es.every(e => S.stars[e.path]) ? 'Unstar' : 'Star', icon:'star', kbd:'S', run:() => toggleStar(es)});
   if (one && one.dir) items.push({label:S.pins.some(p => samePath(p, one.path)) ? 'Remove from Favorites' : 'Add to Favorites', icon:'pin', run:() => pinToggle(one.path)});
-  items.push({tags:true, es}, '-');
+  items.push({tags:true, es}, {label:'New tag…', icon:'plus', run:() => editTag(null, t => toggleTag(es, t.id))}, '-');
   // Other apps (7-Zip, Defender, Git, …)
   items.push(...appsAndMore(g), '-');
   if (!fixed) items.push({label:'Delete', icon:'trash', kbd:'Del', danger:true, run:trashSel}, {label:'Delete permanently', icon:'x', kbd:'Shift+Del', danger:true, run:deleteForever}, '-');
@@ -2747,7 +2799,7 @@ function settingsSections(){
       ['Alt+Left / Alt+Right', 'Back / forward'], ['Alt+Up', 'Up one folder'], ['Enter', 'Open'], ['Alt+Enter', 'Properties'],
       ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copy, cut, paste'], ['Ctrl+D', 'Duplicate'], ['F2', 'Rename'], ['Ctrl+Shift+N', 'New folder'],
       ['Del / Shift+Del', 'Recycle Bin / delete permanently'], ['Ctrl+H', 'Show or hide hidden items'], ['Ctrl+1 / 2 / 3', 'Icons / details / columns'],
-      ['S, 1–6', 'Star, toggle a tag'], ['F5', 'Refresh'], ['Ctrl+,', 'Settings']]},
+      ['S, 1–9', 'Star, toggle a tag'], ['F5', 'Refresh'], ['Ctrl+,', 'Settings']]},
     {id:'about', label:'About', icon:'doc', desc:`Files ${APP_VERSION}, a file explorer for Windows built with Rust and Tauri.`, rows:[
       r('Updates', updText(), updOff() ? '' : updButton(), 'update upgrade new version download install github'),
       ...(updOff() ? [] : [r('Check for updates once a day', 'Files asks GitHub whether there is a newer version. Nothing is installed until you click Install.', sw(SET.autoUpdate, 'data-toggle="autoUpdate"'), 'automatic update check')]),
@@ -2885,18 +2937,18 @@ function settingsChanged(){
 // progress through the `tool-progress` event; closing the window cancels the job.
 const TOOLS = [
   {id:'hash', label:'Check hash', icon:'shield', open:ctx => openHash(ctx)},
-  {id:'sizemap', label:'Folder size map', icon:'size', open:ctx => openSizemap(ctx)},
+  {id:'sizemap', label:'Folder size map', icon:'treemap', open:ctx => openSizemap(ctx)},
   {id:'image', label:'Convert images', icon:'image', open:ctx => openImageConv(ctx)},
   {id:'locks', label:'Who is using this file?', icon:'lock', open:ctx => openLocks(ctx)},
   {id:'rename', label:'Rename many', icon:'pencil', open:ctx => openRenamer(ctx)},
   {id:'notes', label:'Notes', icon:'note', open:() => openNotes()},
-  {id:'versions', label:'Previous versions', icon:'clock', open:ctx => openVersions(ctx)},
+  {id:'versions', label:'Previous versions', icon:'history', open:ctx => openVersions(ctx)},
   {id:'git', label:'Git', icon:'branch', open:ctx => openGit(ctx)},
-  {id:'attrs', label:'Attributes and dates', icon:'clock', open:ctx => openAttrs(ctx)},
+  {id:'attrs', label:'Attributes and dates', icon:'calendar', open:ctx => openAttrs(ctx)},
   {id:'dupes', label:'Find duplicates', icon:'copy', open:ctx => openDupes(ctx)},
-  {id:'longpaths', label:'Long path checker', icon:'size', open:ctx => openLongPaths(ctx)},
+  {id:'longpaths', label:'Long path checker', icon:'ruler', open:ctx => openLongPaths(ctx)},
   {id:'compare', label:'Compare folders', icon:'columns', open:ctx => openCompare(ctx)},
-  {id:'acl', label:'Permissions', icon:'shield', open:ctx => openAcl(ctx)},
+  {id:'acl', label:'Permissions', icon:'key', open:ctx => openAcl(ctx)},
   {id:'robocopy', label:'Copy with Robocopy', icon:'terminal', open:ctx => openRobocopy(ctx)},
   {id:'robojobs', label:'Robocopy jobs', icon:'clock', open:() => openRoboJobs()},
 ];
@@ -5200,6 +5252,7 @@ async function goTyped(v){
 /* ---------- Dispatcher ---------- */
 function act(name, arg, el){
   switch (name){
+    case 'new-tag': editTag(null); break;
     case 'connect-server': editPath(); { const i = $('#pathIn'); if (i){ i.value = '\\\\'; i.setSelectionRange(2, 2); } } break;
     case 'view': T().view = S.view = arg; if (!T().q) rememberView(T().loc, arg); persist(); render(); break;
     case 'preview': S.preview = !S.preview; persist(); render(); break;
@@ -5322,7 +5375,12 @@ $('#tabs').addEventListener('contextmenu', e => {
 });
 $('#side').addEventListener('contextmenu', e => {
   const s = e.target.closest('.sitem'); if (!s) return;
-  const loc = s.dataset.loc; if (!isPath(loc)) return;
+  const loc = s.dataset.loc;
+  const tg = loc && loc.startsWith('::tag:') && TAGS.find(t => t.id === loc.slice(6));
+  if (tg) return showMenu(e.clientX, e.clientY, [{label:'Open', icon:'open', run:() => go(loc)}, {label:'Open in new tab', icon:'tab', run:() => newTabAt(loc)}, '-',
+    {label:'Edit tag…', icon:'pencil', run:() => editTag(tg)}, {label:'New tag…', icon:'plus', run:() => editTag(null)}, '-',
+    {label:'Delete tag', icon:'trash', danger:true, run:() => removeTag(tg)}]);
+  if (!isPath(loc)) return;
   const pinned = S.pins.some(p => samePath(p, loc)), place = S.places.some(p => samePath(p.path, loc));
   if (isServer(loc)) return showMenu(e.clientX, e.clientY, tidy([{label:'Open', icon:'open', run:() => go(loc)}, {label:'Open in new tab', icon:'tab', run:() => newTabAt(loc)},
     ...(S.ids.length ? [{label:'Open as', icon:'lock', children:S.ids.map(x => ({label:x.name, icon:'lock', run:() => openAsIdentity(loc, x.id)}))}] : []),
@@ -5622,7 +5680,7 @@ document.addEventListener('keydown', e => {
   }
   if (sel.length && !inTrash){
     if (k === 's' || k === 'S'){ e.preventDefault(); return toggleStar(sel); }
-    if (/^[1-6]$/.test(k)){ e.preventDefault(); return toggleTag(sel, TAGS[+k - 1].id); }
+    if (/^[1-9]$/.test(k) && TAGS[+k - 1]){ e.preventDefault(); return toggleTag(sel, TAGS[+k - 1].id); }
   }
   if (k.length === 1 && /\S/.test(k) && !(sel.length && /^[1-6sS]$/.test(k))){
     clearTimeout(S.typeT); S.typeBuf += k.toLowerCase(); S.typeT = setTimeout(() => S.typeBuf = '', 800);

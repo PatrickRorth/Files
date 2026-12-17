@@ -124,6 +124,82 @@ pub fn remote_of(letter: &str) -> Option<String> {
     (unsafe { WNetGetConnectionW(l.as_ptr(), buf.as_mut_ptr(), &mut n) } == 0).then(|| unsafe { pwstr(buf.as_ptr()) })
 }
 
+/// The SMB server behind `path`: `\\server\...`, or a mapped network drive letter. None when it's local,
+/// a `\\?\` / `\\.\` path, or WebDAV (`\\server@SSL\...`, `DavWWWRoot`), which doesn't use port 445.
+fn smb_server_of(path: &str) -> Option<String> {
+    let unc = if path.starts_with("\\\\") {
+        path.to_string()
+    } else {
+        let letter = path.get(..2).filter(|l| l.ends_with(':'))?;
+        if !is_remote_drive(letter) {
+            return None;
+        }
+        remote_of(letter)?
+    };
+    let mut parts = unc.strip_prefix("\\\\")?.split(['\\', '/']);
+    let server = parts.next().filter(|s| !s.is_empty() && *s != "?" && *s != ".")?;
+    let webdav = server.contains('@') || parts.next().is_some_and(|s| s.eq_ignore_ascii_case("DavWWWRoot"));
+    (!webdav).then(|| server.to_string())
+}
+
+#[cfg(windows)]
+fn is_remote_drive(letter: &str) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    const DRIVE_REMOTE: u32 = 4;
+    unsafe { GetDriveTypeW(wide(&format!("{letter}\\")).as_ptr()) == DRIVE_REMOTE }
+}
+#[cfg(not(windows))]
+fn is_remote_drive(_: &str) -> bool {
+    false
+}
+
+/// Whether `server` answers on the SMB port within ~1.5 s. A refused connection still means it's on.
+/// Name lookup errors count as reachable: let Windows report those itself.
+fn probe(server: &str) -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
+    use std::time::{Duration, Instant};
+    let budget = Duration::from_millis(1500);
+    let start = Instant::now();
+    let host = server.to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    // Name resolution can hang too, so the whole probe runs on a thread we stop waiting for.
+    std::thread::spawn(move || {
+        let Ok(addrs) = (host.as_str(), 445).to_socket_addrs() else { return tx.send(true) };
+        for a in addrs {
+            let left = budget.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            match TcpStream::connect_timeout(&a, left) {
+                Ok(_) => return tx.send(true),
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return tx.send(true),
+                Err(_) => {}
+            }
+        }
+        tx.send(false)
+    });
+    rx.recv_timeout(budget + Duration::from_millis(100)).unwrap_or(false)
+}
+
+/// Fails fast with a friendly message when the network server behind `path` is offline,
+/// instead of waiting 20+ s for Windows to give up. Answers are cached per server.
+pub fn check_reachable(path: &str) -> Result<(), String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<HashMap<String, (Instant, bool)>>> = Mutex::new(None);
+    let Some(server) = smb_server_of(path) else { return Ok(()) };
+    let key = server.to_lowercase();
+    let fresh = |(at, ok): &(Instant, bool)| at.elapsed() < Duration::from_secs(if *ok { 30 } else { 3 });
+    let cached = CACHE.lock().unwrap().get_or_insert_with(HashMap::new).get(&key).filter(|e| fresh(e)).map(|e| e.1);
+    let ok = cached.unwrap_or_else(|| {
+        let ok = probe(&server);
+        CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, (Instant::now(), ok));
+        ok
+    });
+    if ok { Ok(()) } else { Err(format!("\u{201c}{server}\u{201d} isn't answering. It may be turned off or not on this network.")) }
+}
+
 #[cfg(not(windows))]
 pub fn shares(_: &str) -> Result<Vec<Share>, String> {
     Err("Network shares need Windows.".into())
@@ -155,6 +231,22 @@ mod tests {
         assert_eq!(server_of(r"\\nas\share"), None);
         assert_eq!(server_of(r"C:\x"), None);
         assert_eq!(server_of(r"\\?\C:"), None);
+    }
+
+    #[test]
+    fn offline_server_fails_fast() {
+        let t = std::time::Instant::now();
+        assert!(super::check_reachable(r"\\192.0.2.1\share\x").is_err());
+        assert!(t.elapsed() < std::time::Duration::from_secs(3), "took {:?}", t.elapsed());
+        // Local paths and WebDAV are never probed.
+        assert!(super::check_reachable(r"C:\Windows").is_ok());
+        assert!(super::check_reachable(r"\\192.0.2.1@SSL\DavWWWRoot").is_ok());
+    }
+
+    #[test]
+    fn localhost_is_reachable() {
+        // Refused or accepted both mean the machine is on, so this holds without SMB running.
+        assert!(super::check_reachable(r"\\localhost\C$").is_ok());
     }
 
     #[cfg(windows)]

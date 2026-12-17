@@ -6,6 +6,8 @@ mod archive;
 mod broker;
 mod cloud;
 mod default_fm;
+mod dragout;
+mod menuhost;
 mod forcedel;
 mod gitops;
 mod gitstat;
@@ -322,6 +324,7 @@ fn name_of(p: &Path) -> Res<String> {
 const CHECK_NEWEST: usize = 500;
 
 fn op_list_dir(path: &str) -> Res<Vec<Entry>> {
+    network::check_reachable(path)?;
     // \\server lists its shares as folders.
     if let Some(server) = network::server_of(path) {
         return Ok(network::shares(server)?.into_iter().map(|sh| share_entry(server, sh)).collect());
@@ -594,8 +597,65 @@ async fn drives() -> Res<Vec<Drive>> {
 
 /* ---------- opening ---------- */
 
+/// An error if `path` no longer exists (the verbatim form answers for names ending in a dot or space).
+fn check_there(path: &Path) -> Res<()> {
+    match fs::symlink_metadata(path).or_else(|_| fs::symlink_metadata(forcedel::verbatim(path))) {
+        Err(_) if archive::split(&lossy(path)).is_some() => Err("This is inside an archive. Copy it out first.".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("“{}” isn't there any more.", path.file_name().unwrap_or(path.as_os_str()).to_string_lossy())),
+        _ => Ok(()),
+    }
+}
+
+/// Opens a file the way a double-click in File Explorer does: programs start (with the UAC or "Open File -
+/// Security Warning" prompt when Windows wants one, and their own folder as working folder), other files open
+/// in their app, and a file type without an app shows "How do you want to open this file?".
+#[cfg(windows)]
+fn shell_open(path: &str) -> Res<()> {
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW};
+    const SEE_MASK_NOASYNC: u32 = 0x100;
+    const SW_SHOWNORMAL: i32 = 1;
+    unsafe {
+        // The shell wants COM on the calling thread (this is a worker thread, so it can't clash with the UI).
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED | windows::Win32::System::Com::COINIT_DISABLE_OLE1DDE);
+    }
+    let file = wide(path);
+    let dir = Path::new(path).parent().map(|d| wide(&d.to_string_lossy())).unwrap_or_else(|| vec![0]);
+    let run = |verb: Option<&str>| -> Result<(), i32> {
+        let v = verb.map(wide);
+        let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOASYNC;
+        info.lpVerb = v.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+        info.lpFile = file.as_ptr();
+        info.lpDirectory = dir.as_ptr();
+        info.nShow = SW_SHOWNORMAL;
+        if unsafe { ShellExecuteExW(&mut info) } != 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(0))
+        }
+    };
+    match run(None) {
+        Ok(()) | Err(1223) => Ok(()), // 1223: you said No to the UAC or security prompt
+        Err(1155) => run(Some("openas")).or_else(|e| if e == 1223 { Ok(()) } else { Err(e) }).map_err(|e| format!("Windows couldn't open this item: {}", std::io::Error::from_raw_os_error(e))),
+        Err(e) => Err(format!("Windows couldn't open this item: {}", friendly(std::io::Error::from_raw_os_error(e)))),
+    }
+}
+
+#[cfg(not(windows))]
+fn shell_open(path: &str) -> Res<()> {
+    open::that_detached(path).map_err(|e| format!("Couldn't open this item: {e}"))
+}
+
 #[tauri::command]
-fn open_path(path: String, trust_cloud: Option<bool>) -> Res<()> {
+async fn open_path(path: String, trust_cloud: Option<bool>) -> Res<()> {
+    blocking(move || open_path_now(&path, trust_cloud)).await
+}
+
+fn open_path_now(path: &str, trust_cloud: Option<bool>) -> Res<()> {
+    // ShellExecuteEx reports success for a file that's gone, so say it here.
+    check_there(Path::new(path))?;
+    let path = path.to_string();
     if trust_cloud.unwrap_or(false) {
         trust_cloud_download(&path);
         // Viewers like Photos let you flip through the whole folder and ask again for every marked
@@ -612,7 +672,7 @@ fn open_path(path: String, trust_cloud: Option<bool>) -> Res<()> {
             });
         }
     }
-    open::that_detached(&path).map_err(|e| format!("Windows couldn't open this item: {e}"))
+    shell_open(&path)
 }
 
 /// Files downloaded from your own iCloud or OneDrive carry Windows' "from the internet" mark, which
@@ -1074,7 +1134,8 @@ async fn search(b: tauri::State<'_, Brokers>, root: String, query: String, show_
 #[tauri::command]
 async fn open_copy(b: tauri::State<'_, Brokers>, path: String, identity: Option<String>) -> Res<String> {
     let tmp: String = routed(&b, identity, "fetch_temp", json!({ "path": path })).await?;
-    open::that_detached(&tmp).map_err(|e| format!("Windows couldn't open this item: {e}"))?;
+    let t = tmp.clone();
+    blocking(move || shell_open(&t)).await?;
     Ok(tmp)
 }
 
@@ -1965,12 +2026,14 @@ fn open_in_explorer(path: String) -> Res<()> {
 /// Hands a drag that left Files's window over to Windows, so files can be dropped in other apps.
 #[tauri::command]
 fn start_drag(window: tauri::WebviewWindow, paths: Vec<String>) -> Res<()> {
+    use tauri::Emitter;
+    paths.iter().try_for_each(|p| check_there(Path::new(p)))?;
     let w = window.clone();
     window
         .run_on_main_thread(move || {
-            let item = drag::DragItem::Files(paths.into_iter().map(PathBuf::from).collect());
-            let image = drag::Image::Raw(include_bytes!("../icons/icon.png").to_vec());
-            let _ = drag::start_drag(&w, item, image, |_, _| {}, drag::Options::default());
+            if let Err(e) = dragout::drag(paths.into_iter().map(PathBuf::from).collect()) {
+                let _ = w.emit("drag-failed", format!("Couldn't drag this out: {e}"));
+            }
         })
         .map_err(|e| e.to_string())
 }
@@ -2038,6 +2101,9 @@ fn main() {
         // Started by Task Scheduler: run the saved job without a window, then quit.
         std::process::exit(tools::robojobs::run_headless(&args[2]));
     }
+    if args.len() >= 2 && args[1] == "--menu-host" {
+        std::process::exit(menuhost::serve());
+    }
     if args.len() >= 3 && args[1] == "--broker" {
         std::process::exit(broker::serve(&args[2]));
     }
@@ -2093,7 +2159,7 @@ fn main() {
         .manage(Brokers::default())
         .manage(tools::jobs::Jobs::default())
         .manage(tools::sizemap::Scans::default())
-        .manage(ShellMenu(std::sync::Arc::new(shellmenu::Menus::new(shell::windows_menu, Default::default()))))
+        .manage(ShellMenu(std::sync::Arc::new(shellmenu::Menus::new(menuhost::host_menu, Default::default()))))
         // Thumbnails: <img src="http://thumb.localhost/<encoded path>?s=256">
         .register_asynchronous_uri_scheme_protocol("thumb", move |_ctx, request, responder| {
             let uri = request.uri();
@@ -2131,6 +2197,9 @@ fn main() {
         // settings folder the installer was given (Settings=).
         .setup(|app| {
             let conf = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("No main window in tauri.conf.json")?;
+            // Previews may not read Files's own data, wherever Settings= put it (tauri.conf.json only knows the default place).
+            use tauri::Manager;
+            let _ = app.asset_protocol_scope().forbid_directory(install::data_dir(), true);
             let mut w = tauri::WebviewWindowBuilder::from_config(app.handle(), &conf)?;
             if let Some(d) = install::webview_dir() {
                 w = w.data_directory(d);

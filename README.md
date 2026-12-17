@@ -102,6 +102,8 @@ front, so don't type in it. A Files that is already open is left alone. The test
 ## Layout
 
 - `src/main.rs` — all file-system work: listing folders, drives, search, copy/move, rename, Recycle Bin, opening files.
+- `src/dragout.rs` — dragging files out to the desktop, File Explorer and other programs.
+- `src/menuhost.rs` — builds the Explorer right-click menu in a helper process (`files.exe --menu-host`), so a crashing menu extension can't take Files down.
 - `ui/index.html` — the interface. It calls the Rust commands with `invoke`.
 - `tauri.conf.json` — window setup (frameless, size) and file access for previews.
 - `capabilities/default.json` — what the UI may do with the window.

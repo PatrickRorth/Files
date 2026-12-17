@@ -16,18 +16,18 @@ use std::sync::{Arc, Mutex};
 type Res<T> = Result<T, String>;
 
 #[derive(Serialize, Deserialize)]
-struct Request {
-    op: String,
-    args: Value,
+pub(crate) struct Request {
+    pub op: String,
+    pub args: Value,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Reply {
-    ok: bool,
+pub(crate) struct Reply {
+    pub ok: bool,
     #[serde(default)]
-    value: Value,
+    pub value: Value,
     #[serde(default)]
-    error: String,
+    pub error: String,
 }
 
 /* ---------- helper process side ---------- */

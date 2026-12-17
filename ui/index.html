@@ -1234,10 +1234,13 @@ const DRIVE_SVG = `<svg class="g-drive" viewBox="0 0 64 40" aria-hidden="true"><
 const THUMB_KINDS = new Set(['image', 'video', 'pdf', 'doc', 'slides', 'sheet', 'other']);
 const thumbUrl = (e, size, icon) => `http://thumb.localhost/${encodeURIComponent(e.path)}?v=4&s=${size}&m=${Math.round(e.modified || 0)}${icon ? '&icon=1' : ''}`;
 const THUMB_OK = new Set();
-window.__thumbOk = img => { THUMB_OK.add(img.dataset.u); img.parentNode.classList.add('ok'); };
+// Delegated (load/error don't bubble, so capture) because the CSP blocks inline onload=/onerror= handlers.
+const isThumb = t => t instanceof HTMLImageElement && t.dataset.u && t.parentNode?.classList.contains('g-thumb');
+document.addEventListener('load', ev => { const img = ev.target; if (isThumb(img)){ THUMB_OK.add(img.dataset.u); img.parentNode.classList.add('ok'); } }, true);
+document.addEventListener('error', ev => { if (isThumb(ev.target)) ev.target.remove(); }, true);
 function withThumb(e, fallback, size, icon, k){
   const u = thumbUrl(e, size, icon), ok = THUMB_OK.has(u);
-  return `<div class="g-thumb${icon ? ' icon' : ''}${['pdf', 'doc', 'slides', 'sheet'].includes(k) ? ' doc' : ''}${ok ? ' ok' : ''}"><span class="fb">${fallback}</span><img ${ok ? '' : 'loading="lazy" '}decoding="async" alt="" data-u="${esc(u)}" src="${esc(u)}" onload="__thumbOk(this)" onerror="this.remove()"></div>`;
+  return `<div class="g-thumb${icon ? ' icon' : ''}${['pdf', 'doc', 'slides', 'sheet'].includes(k) ? ' doc' : ''}${ok ? ' ok' : ''}"><span class="fb">${fallback}</span><img ${ok ? '' : 'loading="lazy" '}decoding="async" alt="" data-u="${esc(u)}" src="${esc(u)}"></div>`;
 }
 function glyph(e, big){
   const k = kindOf(e);
@@ -5650,6 +5653,7 @@ async function liveRun(){
   S.cache.delete(lc(t.loc));
   try { await refresh({keep:true, quiet:true}); } finally { LIVE.last = Date.now(); }
 }
+if (TAURI && TAURI.event) TAURI.event.listen('drag-failed', ev => err(ev.payload));
 if (TAURI && TAURI.event) TAURI.event.listen('fs-changed', ev => liveChange(ev.payload));
 
 // Windows reports nothing while a program keeps a file open and writes to it, so the sizes on screen are looked up:

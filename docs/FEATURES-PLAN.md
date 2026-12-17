@@ -355,4 +355,31 @@ Log:
   Tested a move to \\localhost\C$ with Check copies on: copied, read back (verified 1), original removed.
   Not tested: a real NoDrives policy (none set on this PC; FILES_TEST_NODRIVES stood in) and a real mapped drive's
   "(H:) share (server)" name.
-
+- 2026-12-14: Opening and dragging out fixed.
+  - Opening went through a hidden PowerShell that swallowed errors. Files now calls ShellExecuteEx directly, with
+    the file's own folder as working folder; UAC and "Open File - Security Warning" prompts come from Windows, and
+    a failure shows a message. Tested in the app: an .exe started from a local folder and from \\localhost\C$.
+  - Dragging to the desktop: the page gets the mouse press in WebView2's own process, so Windows' drag loop thought
+    the button was already up and dropped at once. `src/dragout.rs` has its own drop source that reads the real
+    button, and uses the shell's data object. The target now picks move or copy, like File Explorer (before: always
+    copy). Reported working by hand with a real mouse; whether a same-drive drop moved or copied wasn't confirmed.
+    49 Rust tests pass. If the button is already up, Windows' drag loop used to wait until the mouse moved again (it
+    hung a test for over a minute); a posted release now ends it at once (new test). A file that's gone gives a message, both when opening and when dragging.
+  - Not tested: a program that asks for admin rights, a mapped drive letter, a file type without an app, and
+    dragging with swapped mouse buttons.
+- 2026-12-17: Brought over from this PC onto the home version: opening (.exe, also on a share) and dragging out
+  (above), plus three ideas from Arke (ideas only, no code: Arke is AGPL).
+  - An offline server answers in 1.5 s: "“server” isn't answering..." (was 21 s here). Port 445 is tried first;
+    a server that answers is remembered for 30 s. \\localhost shares still open (44 ms).
+  - A real content security policy: no inline or outside scripts. Previews can't read Files's own data (also where
+    Settings= put it), %APPDATA%, browser profiles, .ssh, notes.key/notes.vault. Images in AppData\Roaming no
+    longer preview; thumbnails still show.
+  - The right-click menu is built in a helper, `files.exe --menu-host` (`src/menuhost.rs`), one per menu thread of
+    `shellmenu.rs`. A crashing extension ends only the helper; the next right-click starts a new one.
+  - Tested in the app: probe.exe started from C:\ and from \\localhost\C$ with its own folder as working folder; a
+    missing file gives "isn't there any more" for opening and dragging; an injected onerror handler was blocked;
+    killed the menu helper, the next menu came at once (23 items) and the window stayed; no helper is left after
+    Files closes. 66 Rust tests pass; window tests 53 of 55: "undoing a move that is only half done" passes on its
+    own, "coming back to the window doesn't search again" searches all of C:, which takes over 15 s on this PC.
+  - Not tested: Properties or Open with from the helper, a real crashing extension, video/audio previews, a mapped
+    drive letter to an offline server, dragging to the desktop by hand.

@@ -1,7 +1,7 @@
 //! Windows shell integration: the Explorer right-click menu (as data, so the UI can draw it
 //! in its own design) and thumbnails from the Windows thumbnail cache.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::ffi::c_void;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
@@ -33,7 +33,7 @@ const LAST: u32 = 0x7FFF;
 const WM_INITMENUPOPUP: u32 = 0x0117;
 const CMIC_MASK_UNICODE: u32 = 0x4000;
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellItem {
     pub id: u32,

@@ -228,10 +228,13 @@ fn task_script(id: &str, schedule: Option<&Schedule>) -> Result<String, String> 
     ))
 }
 
-/// Runs a Task Scheduler script. Some PCs only let administrators create tasks: then Windows asks (UAC)
-/// and the script runs elevated once. The task itself still runs as you, without administrator rights.
+/// Runs a Task Scheduler script. Some PCs only let administrators create tasks: then it fails with `ADMIN:`, the window
+/// asks who signs in, and it runs again with `auth`. The task itself still runs as you, without administrator rights.
 #[cfg(windows)]
-fn run_task_script(body: &str) -> Result<(), String> {
+fn run_task_script(body: &str, auth: Option<&crate::elevate::Auth>) -> Result<(), String> {
+    if let Some(auth) = auth {
+        return crate::elevate::run(auth, crate::elevate::Job::Script(&format!("$ErrorActionPreference = 'Stop'\n{body}"))).map(|_| ()).map_err(|e| if e.starts_with("SIGNIN:") || e.starts_with("CANCELLED:") { e } else { format!("Task Scheduler refused the change, even as administrator: {e}") });
+    }
     let err = match super::powershell(&format!("$ErrorActionPreference = 'Stop'\n{body}"), &[]) {
         Ok(_) => return Ok(()),
         Err(e) => e,
@@ -240,28 +243,22 @@ fn run_task_script(body: &str) -> Result<(), String> {
     if !["access", "adgang", "zugriff", "accès", "acceso", "0x80070005"].iter().any(|w| l.contains(w)) {
         return Err(err);
     }
-    let enc = encode_command(&format!("try {{ $ErrorActionPreference = 'Stop'\n{body}\nexit 0 }} catch {{ exit 1 }}"));
-    let outer = "try { $p = Start-Process powershell.exe -ArgumentList '-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand',$env:FILES_ARG_ENC -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop; $p.ExitCode } catch { 'cancelled' }";
-    match super::powershell(outer, &[("FILES_ARG_ENC", &enc)])?.trim() {
-        "0" => Ok(()),
-        "cancelled" => Err("Windows needs administrator permission to change schedules on this PC, and it wasn't given.".into()),
-        _ => Err("Task Scheduler refused the change, even as administrator.".into()),
-    }
+    Err("ADMIN: Windows needs administrator permission to change schedules on this PC.".into())
 }
 #[cfg(not(windows))]
-fn run_task_script(_: &str) -> Result<(), String> {
+fn run_task_script(_: &str, _: Option<&crate::elevate::Auth>) -> Result<(), String> {
     Err("Schedules need Windows.".into())
 }
 
 fn unschedule(id: &str) -> Result<(), String> {
-    run_task_script(&task_script(id, None)?)
+    run_task_script(&task_script(id, None)?, None)
 }
 
 /// Sets or removes the job's schedule in Windows Task Scheduler.
-pub fn set_schedule(id: &str, schedule: Option<Schedule>) -> Result<SavedJob, String> {
+pub fn set_schedule(id: &str, schedule: Option<Schedule>, auth: Option<&crate::elevate::Auth>) -> Result<SavedJob, String> {
     let mut jobs = load();
     let job = jobs.iter_mut().find(|j| j.id == id).ok_or("That job was deleted.")?;
-    run_task_script(&task_script(id, schedule.as_ref())?)?;
+    run_task_script(&task_script(id, schedule.as_ref())?, auth)?;
     job.schedule = schedule;
     let out = job.clone();
     store(&jobs)?;

@@ -6,6 +6,7 @@ mod archive;
 mod broker;
 mod cloud;
 mod default_fm;
+mod elevate;
 mod dragout;
 mod menuhost;
 mod forcedel;
@@ -268,7 +269,8 @@ fn remove_any(p: &Path) -> io::Result<()> {
     }
 }
 
-/// A file that gets replaced goes to the Recycle Bin, so a wrong "Replace" can be undone (tests delete it).
+/// A file that gets replaced goes to the Recycle Bin, so a wrong "Replace" can be undone (tests delete it). On a drive
+/// without one (network, USB stick) it is gone for good; the window says so before you choose Replace.
 fn discard_replaced(p: &Path) -> Res<()> {
     #[cfg(test)]
     {
@@ -276,6 +278,9 @@ fn discard_replaced(p: &Path) -> Res<()> {
     }
     #[cfg(not(test))]
     {
+        if !recycle::has_bin(p) {
+            return remove_any(p).map_err(friendly);
+        }
         trash::delete(p).map_err(|e| match forcedel::in_use(p) {
             Some(f) => match recycle::programs(&f.to_string_lossy()) {
                 by if by.is_empty() => "it's open in another program".into(),
@@ -648,64 +653,14 @@ fn shell_open(path: &str) -> Res<()> {
 }
 
 #[tauri::command]
-async fn open_path(path: String, trust_cloud: Option<bool>) -> Res<()> {
-    blocking(move || open_path_now(&path, trust_cloud)).await
+async fn open_path(path: String) -> Res<()> {
+    blocking(move || open_path_now(&path)).await
 }
 
-fn open_path_now(path: &str, trust_cloud: Option<bool>) -> Res<()> {
+fn open_path_now(path: &str) -> Res<()> {
     // ShellExecuteEx reports success for a file that's gone, so say it here.
     check_there(Path::new(path))?;
-    let path = path.to_string();
-    if trust_cloud.unwrap_or(false) {
-        trust_cloud_download(&path);
-        // Viewers like Photos let you flip through the whole folder and ask again for every marked
-        // file, so the other iCloud/OneDrive downloads next to it are cleared too.
-        if let Some(dir) = std::path::Path::new(&path).parent().map(|d| d.to_path_buf()) {
-            std::thread::spawn(move || {
-                if let Ok(rd) = std::fs::read_dir(dir) {
-                    for e in rd.flatten().take(5000) {
-                        if e.file_type().map(|t| t.is_file()).unwrap_or(false) {
-                            trust_cloud_download(&e.path().to_string_lossy());
-                        }
-                    }
-                }
-            });
-        }
-    }
-    shell_open(&path)
-}
-
-/// Files downloaded from your own iCloud or OneDrive carry Windows' "from the internet" mark, which
-/// makes apps like Photos ask "Is this file from a trusted source?". When the mark says the file came
-/// from one of those services, remove it (the same as ticking Unblock in Properties). Marks from any
-/// other site are left alone.
-fn trust_cloud_download(path: &str) {
-    let stream = format!("{path}:Zone.Identifier");
-    let Ok(text) = std::fs::read_to_string(&stream) else { return };
-    let trusted = |host: &str| {
-        let host = host.to_ascii_lowercase();
-        [
-            "icloud.com", "icloud-content.com", "apple.com",
-            "onedrive.live.com", "onedrive.com", "1drv.ms", "1drv.com", "live.com", "sharepoint.com", "files.1drv.com",
-        ]
-        .iter()
-        .any(|d| host == *d || host.ends_with(&format!(".{d}")))
-    };
-    let mut hosts = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if let Some(url) = line.strip_prefix("HostUrl=").or_else(|| line.strip_prefix("ReferrerUrl=")) {
-            let rest = url.split("://").nth(1).unwrap_or("");
-            let host = rest.split(['/', ':', '?', '#']).next().unwrap_or("");
-            if !host.is_empty() {
-                hosts.push(host.to_string());
-            }
-        }
-    }
-    // Every recorded source must be iCloud or OneDrive; a file with no source recorded keeps its mark.
-    if !hosts.is_empty() && hosts.iter().all(|h| trusted(h)) {
-        let _ = std::fs::remove_file(&stream);
-    }
+    shell_open(path)
 }
 
 #[tauri::command]
@@ -729,10 +684,38 @@ fn open_terminal(path: String) -> Res<()> {
     }
 }
 
-/// Terminal in `path` as administrator (UAC). False when you said no.
+/// Terminal in `path` as administrator, as the account picked in the sign-in window. False when you said no.
 #[tauri::command]
-async fn open_terminal_admin(path: String) -> Res<bool> {
-    blocking(move || terminal::as_admin(&path)).await
+async fn open_terminal_admin(path: String, auth: elevate::Auth) -> Res<bool> {
+    blocking(move || terminal::as_admin(&path, &auth)).await
+}
+
+/* ---------- administrator ---------- */
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminInfo {
+    /// You, as DOMAIN\user.
+    me: String,
+    /// Windows can make your account administrator (it is one).
+    can_me: bool,
+}
+
+/// Who may sign in as administrator, for the sign-in window.
+#[tauri::command]
+fn admin_info() -> AdminInfo {
+    let (me, can_me) = elevate::me();
+    AdminInfo { me, can_me }
+}
+
+/// File changes Windows refused you, done as administrator.
+#[tauri::command]
+async fn admin_files(ops: Vec<elevate::FileOp>, auth: elevate::Auth) -> Res<()> {
+    blocking(move || {
+        let script = elevate::file_script(&ops)?;
+        elevate::run(&auth, elevate::Job::Script(&script)).map(|_| ())
+    })
+    .await
 }
 
 /// PowerShell in `path` with a saved identity's network credentials.
@@ -779,6 +762,12 @@ fn op_create_file(parent: String, name: String) -> Res<String> {
 #[tauri::command]
 async fn trash_items(paths: Vec<String>) -> Res<()> {
     blocking(move || recycled(&paths)).await
+}
+
+/// Whether something in this folder would go to a Recycle Bin when it's deleted or replaced.
+#[tauri::command]
+async fn folder_has_bin(path: String) -> Res<bool> {
+    blocking(move || Ok(recycle::has_bin(&Path::new(&path).join("x")))).await
 }
 
 fn recycled(paths: &[String]) -> Res<()> {
@@ -1507,16 +1496,16 @@ async fn versions_local() -> Res<versions::Scan> {
     blocking(|| Ok(versions::cached())).await
 }
 
-/// Local restore points through one UAC prompt: "scan", "create" (arg = drive) or "delete" (arg = id).
+/// Local restore points as administrator: "scan", "create" (arg = drive) or "delete" (arg = id).
 #[tauri::command]
-async fn versions_admin(action: String, arg: Option<String>) -> Res<versions::Scan> {
+async fn versions_admin(action: String, arg: Option<String>, auth: elevate::Auth) -> Res<versions::Scan> {
     blocking(move || {
         let a = match action.as_str() {
             "create" => versions::AdminAction::Create(arg.unwrap_or_default()),
             "delete" => versions::AdminAction::Delete(arg.unwrap_or_default()),
             _ => versions::AdminAction::Scan,
         };
-        versions::admin(a)
+        versions::admin(a, &auth)
     })
     .await
 }
@@ -1626,8 +1615,8 @@ async fn robojobs_delete(id: String) -> Res<()> {
 }
 
 #[tauri::command]
-async fn robojobs_schedule(id: String, schedule: Option<tools::robojobs::Schedule>) -> Res<tools::robojobs::SavedJob> {
-    blocking(move || tools::robojobs::set_schedule(&id, schedule)).await
+async fn robojobs_schedule(id: String, schedule: Option<tools::robojobs::Schedule>, auth: Option<elevate::Auth>) -> Res<tools::robojobs::SavedJob> {
+    blocking(move || tools::robojobs::set_schedule(&id, schedule, auth.as_ref())).await
 }
 
 /// Runs a saved job from the list, with progress events and Stop like the Robocopy window.
@@ -1956,6 +1945,17 @@ fn queue_add(app: tauri::AppHandle, q: tauri::State<'_, queue::Queue>, paths: Ve
     q.add_with(paths, dest, &kind, verify.unwrap_or(false))
 }
 
+/// Copies or moves what Windows refused in that job, as administrator.
+#[tauri::command]
+async fn queue_admin(q: tauri::State<'_, queue::Queue>, id: u64, auth: elevate::Auth) -> Res<u64> {
+    let (pairs, copy) = q.denied(id).ok_or("That copy is gone.")?;
+    let n = pairs.len() as u64;
+    let ops: Vec<elevate::FileOp> = pairs.into_iter().map(|(from, to)| if copy { elevate::FileOp::Copy { from, to } } else { elevate::FileOp::Move { from, to } }).collect();
+    blocking(move || elevate::run(&auth, elevate::Job::Script(&elevate::file_script(&ops)?))).await?;
+    q.denied_done(id);
+    Ok(n)
+}
+
 /// Tries again what was open in a program when that job ran. Returns the new job, or None if there is nothing to try.
 #[tauri::command]
 fn queue_retry(app: tauri::AppHandle, q: tauri::State<'_, queue::Queue>, id: u64) -> Option<u64> {
@@ -2150,10 +2150,6 @@ fn main() {
         }
         return;
     }
-    if args.len() >= 3 && args[1] == "--trust-test" {
-        trust_cloud_download(&args[2]);
-        return;
-    }
     let cwd = std::env::current_dir().unwrap_or_default();
     let request = default_fm::parse_args(&args, &cwd);
     if let Some(e) = &request.explorer {
@@ -2247,6 +2243,7 @@ fn main() {
             create_folder,
             create_file,
             trash_items,
+            folder_has_bin,
             trash_try,
             programs_using,
             delete_items,
@@ -2320,6 +2317,8 @@ fn main() {
             git_set_identity,
             attrs_apply,
             open_terminal_admin,
+            admin_info,
+            admin_files,
             open_terminal_as,
             delete_force,
             robojobs_list,
@@ -2337,6 +2336,7 @@ fn main() {
             open_in_explorer,
             queue_add,
             queue_retry,
+            queue_admin,
             update::update_check,
             update::update_install,
             update::install_info,

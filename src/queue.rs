@@ -75,6 +75,11 @@ pub struct Job {
     #[serde(serialize_with = "first_100")]
     pub stuck: Vec<Stuck>,
     pub stuck_count: u64,
+    /// Windows refused access to these (source, where it was going). They can be done as administrator, on this PC's
+    /// own drives. The window gets the first 100.
+    #[serde(serialize_with = "first_100_pairs")]
+    pub denied: Vec<(String, String)>,
+    pub denied_count: u64,
     /// For trying again: exactly these items, instead of `sources`.
     #[serde(skip)]
     again: Vec<Stuck>,
@@ -106,6 +111,10 @@ pub struct Job {
     /// The disks it reads from and writes to (see `disks`).
     #[serde(skip)]
     disks: Vec<String>,
+}
+
+fn first_100_pairs<S: serde::Serializer>(v: &[(String, String)], s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(v.iter().take(100))
 }
 
 fn first_100<S: serde::Serializer>(v: &[Stuck], s: S) -> Result<S::Ok, S::Error> {
@@ -185,6 +194,24 @@ impl Queue {
         self.push(sources, dest, kind, verify, vec![])
     }
 
+    /// What Windows refused in a finished job, and whether it was a copy: for doing it as administrator.
+    pub fn denied(&self, id: u64) -> Option<(Vec<(String, String)>, bool)> {
+        self.with(id, |j| matches!(j.status.as_str(), "done" | "stopped").then(|| (j.denied.clone(), j.copy)))?
+    }
+
+    /// Those were done as administrator: they no longer count as errors.
+    pub fn denied_done(&self, id: u64) {
+        self.with(id, |j| {
+            let n = j.denied.len() as u64;
+            let mine: std::collections::HashSet<_> = j.denied.iter().map(|(s, _)| s.clone()).collect();
+            j.errors.retain(|e| !mine.iter().any(|s| e.starts_with(s.as_str()) || e.contains(&format!("{s}:"))));
+            j.error_count = j.error_count.saturating_sub(n);
+            j.denied.clear();
+            j.denied_count = 0;
+        });
+        self.emit(true);
+    }
+
     /// A new job for what was stuck in a finished one, which then leaves the list.
     pub fn retry(&self, id: u64) -> Option<u64> {
         let (dest, kind, verify, again) =
@@ -213,7 +240,7 @@ impl Queue {
             id = s.next;
             s.jobs.push_back(Job {
                 id, copy, kind, dest, sources, status: "queued".into(), total_bytes: 0, done_bytes: 0, total_files: 0, done_files: 0,
-                skipped: 0, current: String::new(), bytes_per_sec: 0, error_count: 0, errors: vec![], stuck: vec![], stuck_count: 0, again, results: vec![], moved_from: vec![],
+                skipped: 0, current: String::new(), bytes_per_sec: 0, error_count: 0, errors: vec![], stuck: vec![], stuck_count: 0, denied: vec![], denied_count: 0, again, results: vec![], moved_from: vec![],
                 merged: vec![], replaced: vec![], conflict: None, verify, verified: 0, mismatched: 0, pause: false, cancel: false, answer: None, for_all: None, sample: (None, 0), disks,
             });
         }
@@ -283,6 +310,18 @@ impl Queue {
             }
             s = self.0.cv.wait_timeout(s, Duration::from_millis(300)).unwrap().0;
         }
+    }
+
+    /// An error; when it is Windows refusing access on this PC, the item is kept for doing it as administrator.
+    fn failed(&self, id: u64, s: &Path, target: &Path, shown: &Path, e: std::io::Error) {
+        let local = |p: &Path| !crate::recycle::is_remote_path(&p.to_string_lossy());
+        if e.kind() == std::io::ErrorKind::PermissionDenied && local(s) && local(target) {
+            self.with(id, |j| {
+                j.denied_count += 1;
+                j.denied.push((s.to_string_lossy().into_owned(), target.to_string_lossy().into_owned()));
+            });
+        }
+        self.error(id, format!("{}: {}", shown.display(), crate::friendly(e)));
     }
 
     fn error(&self, id: u64, msg: String) {
@@ -590,13 +629,13 @@ impl Queue {
         }
         if src_dir {
             if let Err(e) = std::fs::create_dir_all(&target) {
-                self.error(id, format!("{}: {}", target.display(), crate::friendly(e)));
+                self.failed(id, s, &target, &target, e);
                 return None;
             }
             let entries: Vec<_> = match std::fs::read_dir(s) {
                 Ok(rd) => rd.flatten().collect(),
                 Err(e) => {
-                    self.error(id, format!("{}: {}", s.display(), crate::friendly(e)));
+                    self.failed(id, s, &target, s, e);
                     return None;
                 }
             };
@@ -664,7 +703,7 @@ impl Queue {
                 if is_locked(&e) {
                     self.stuck(id, Stuck { source: s.into(), file: s.into(), target, root: root.into(), replace: false });
                 } else if !self.cancelled(id) {
-                    self.error(id, format!("{}: {}", s.display(), crate::friendly(e)));
+                    self.failed(id, s, &target, s, e);
                 }
                 None
             }

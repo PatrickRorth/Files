@@ -158,10 +158,14 @@ pub struct CopyStep {
     pub to: String,
 }
 
-/// Moves a file that is about to be replaced to the Recycle Bin (tests delete it, to keep the bin clean).
+/// Moves a file that is about to be replaced to the Recycle Bin (tests delete it, to keep the bin clean). Drives without
+/// a Recycle Bin: it is deleted, as the window says.
 #[cfg(not(test))]
 fn discard(p: &Path) -> Result<(), String> {
-    trash::delete(p).map_err(|e| format!("Couldn't move the old “{}” to the Recycle Bin: {e}", p.display()))
+    if !crate::recycle::has_bin(p) {
+        return fs::remove_file(p).map_err(crate::friendly);
+    }
+    crate::recycle::bin(p).map_err(|e| format!("Couldn't move the old “{}” to the Recycle Bin: {e}", p.display()))
 }
 #[cfg(test)]
 fn discard(p: &Path) -> Result<(), String> {

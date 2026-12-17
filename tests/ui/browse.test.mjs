@@ -105,6 +105,9 @@ test('tabs keep their own folder', async () => {
 test('right-click shows what you can do with a file', async () => {
   await app.item('cat.txt', {button:'right'});
   await app.until(() => /Rename/.test(document.querySelector('.ctx')?.innerText) && /Copy/.test(document.querySelector('.ctx').innerText), 'a menu with Rename and Copy');
+  // The arrow of a submenu sits at the right edge, where the shortcuts end, not halfway.
+  const gaps = await app.ev(() => [...document.querySelectorAll('.ctx .mchev .ic')].map(c => Math.round(c.closest('.mi').getBoundingClientRect().right - c.getBoundingClientRect().right)));
+  assert.ok(gaps.length && gaps.every(g => g <= 12), `submenu arrows are ${gaps} px from the right edge`);
   await app.key('Escape');
   await app.until(() => !document.querySelector('.ctx'), 'the menu to close');
 });

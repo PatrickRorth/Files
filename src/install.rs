@@ -128,7 +128,7 @@ pub fn admin_updates() -> bool {
 }
 
 #[cfg(windows)]
-fn can_elevate() -> bool {
+pub(crate) fn can_elevate() -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::Security::{GetTokenInformation, TokenElevationType, TOKEN_QUERY};
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -147,7 +147,7 @@ fn can_elevate() -> bool {
 }
 
 #[cfg(not(windows))]
-fn can_elevate() -> bool {
+pub(crate) fn can_elevate() -> bool {
     false
 }
 

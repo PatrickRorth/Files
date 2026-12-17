@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, beforeEach, test } from 'node:test';
-import { App, hold } from './app.mjs';
+import { App, hold, retry } from './app.mjs';
 
 let app;
 const TREE = {'a.txt':'a', 'b.txt':'b', 'open.txt':'open', project:{sub:{'plan.txt':'plan'}}};
@@ -77,4 +77,70 @@ test('Shift+Del asks first', async () => {
   await app.click('#mOk');
   await app.notSee('a.txt');
   assert.ok(!on('a.txt'));
+});
+
+/* ---------- drives without a Recycle Bin (network, USB sticks): `nobin` stands in for one ---------- */
+const NET = {...TREE, nobin:{'plan.txt':'new', 'other.txt':'other', docs:{'in.txt':'now'}}, 'plan.txt':'from here'};
+const net = async () => { await app.reset(NET); await app.goto(path.join(app.dir, 'nobin')); };
+
+test('no Recycle Bin: Del asks before deleting for good', async () => {
+  await net();
+  await app.select('plan.txt');
+  await app.key('Delete');
+  const said = await app.dialog('The Recycle Bin can’t take this');
+  assert.match(said, /no Recycle Bin on this drive/);
+  assert.match(said, /permanently.*can’t be undone/is);
+  await app.click('#mCancel');
+  await app.noDialog();
+  assert.ok(on('nobin', 'plan.txt'), 'Cancel keeps it');
+  await app.key('Delete');
+  await app.dialog('The Recycle Bin can’t take this');
+  await app.click('#mOk');
+  await app.notSee('plan.txt');
+  assert.ok(!on('nobin', 'plan.txt') && on('nobin', 'other.txt'));
+});
+
+test('no Recycle Bin: undoing a new folder doesn’t delete it for good', async () => {
+  await net();
+  await app.key('Ctrl+Shift+N');
+  await app.until(() => document.activeElement.matches('#main input, #main textarea'), 'the name box');
+  await app.key('Enter');
+  await app.see('New folder');
+  await app.key('Ctrl+Z');
+  await app.message('no Recycle Bin on this drive');
+  assert.ok(on('nobin', 'New folder'));
+});
+
+test('no Recycle Bin: Replace says the old one is gone for good', async () => {
+  await net();
+  await app.goto(app.dir);
+  await app.select('plan.txt');
+  await app.key('Ctrl+C');
+  await app.goto(path.join(app.dir, 'nobin'));
+  await app.key('Ctrl+V');
+  await app.dialog('The normal way');
+  await app.click('[data-cm="normal"]');
+  await app.until(() => !document.querySelector('#qconf').hidden && /deletes the old one for good/.test(document.querySelector('#qconf').innerText), 'the warning');
+  await app.click('#qconf button', {text:'Replace'});
+  await retry('the new file', 5000, () => fs.readFileSync(path.join(app.dir, 'nobin', 'plan.txt'), 'utf8') === 'from here');
+});
+
+test('no Recycle Bin: Restore keeps the current file under another name', async () => {
+  const old = path.join(app.home, 'snaps', '@GMT-2026.12.01-10.00.00');
+  fs.mkdirSync(path.join(old, 'docs'), {recursive:true});
+  fs.writeFileSync(path.join(old, 'plan.txt'), 'old version'); fs.writeFileSync(path.join(old, 'docs', 'in.txt'), 'old in');
+  for (const [name, file, was, now] of [['plan.txt', '', 'old version', 'new'], ['docs', 'in.txt', 'old in', 'now']]) {
+    await net();
+    await app.item(name, {button:'right'});
+    await app.click('.ctx .mi', {text:'Previous versions'});
+    await app.dialog('Previous versions of');
+    await app.click('#vRestore');
+    assert.match(await app.dialog('Restore “'), /no Recycle Bin on this drive, so the current one stays.*before restore/s);
+    await app.click('#mOk');
+    const dir = path.join(app.dir, 'nobin');
+    await retry('the old version', 5000, () => on('nobin', name) && fs.readFileSync(path.join(dir, name, file), 'utf8') === was);
+    const kept = fs.readdirSync(dir).filter(n => n.includes('(before restore '));
+    assert.equal(kept.length, 1);
+    assert.equal(fs.readFileSync(path.join(dir, kept[0], file), 'utf8'), now);
+  }
 });

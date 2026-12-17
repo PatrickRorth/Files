@@ -233,7 +233,7 @@ pub fn discard(root: &str, paths: &[String]) -> Result<(), String> {
         let _ = run(r, &["rm", "--cached", "-q", "--", p]);
         let full = r.join(p.replace('/', "\\"));
         if full.exists() {
-            trash::delete(&full).map_err(|e| format!("Couldn't move {p} to the Recycle Bin: {e}"))?;
+            crate::recycle::bin(&full).map_err(|e| format!("Couldn't move {p} to the Recycle Bin: {e}"))?;
         }
     }
     Ok(())

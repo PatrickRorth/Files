@@ -19,14 +19,88 @@ pub struct Left {
     pub reason: String,
 }
 
+pub const NO_BIN: &str = "There is no Recycle Bin on this drive.";
+
+/// Whether things deleted from here go to a Recycle Bin. Windows has none on network drives and USB sticks: told to
+/// recycle something there, it deletes it for good and reports success, so this has to be asked first.
+pub fn has_bin(path: &Path) -> bool {
+    has_bin_in(path.parent().unwrap_or(path))
+}
+
+fn has_bin_in(dir: &Path) -> bool {
+    if let Ok(t) = std::env::var("FILES_TEST_NO_BIN") {
+        if dir.starts_with(&t) {
+            return false;
+        }
+    }
+    // A share is known by its name, without asking the server anything.
+    if is_remote_path(&dir.to_string_lossy()) {
+        return false;
+    }
+    // The real place: a folder on C: can be a link to a server, and H: is a share.
+    let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let real = real.to_string_lossy().replace('/', "\\");
+    let p = real.strip_prefix(r"\\?\").unwrap_or(&real);
+    if p.starts_with(r"\\") || p.get(..4).is_some_and(|s| s.eq_ignore_ascii_case(r"UNC\")) {
+        return false;
+    }
+    drive_has_bin(p)
+}
+
+#[cfg(windows)]
+fn drive_has_bin(p: &str) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    const REMOVABLE: u32 = 2;
+    const REMOTE: u32 = 4;
+    const CDROM: u32 = 5;
+    let Some(root) = p.get(..2).filter(|r| r.ends_with(':')).map(|r| format!("{r}\\")) else { return true };
+    match unsafe { GetDriveTypeW(crate::wide(&root).as_ptr()) } {
+        REMOTE | CDROM => false,
+        REMOVABLE => Path::new(&root).join("$RECYCLE.BIN").exists(),
+        _ => true,
+    }
+}
+#[cfg(not(windows))]
+fn drive_has_bin(_: &str) -> bool {
+    true
+}
+
+/// On a network drive or share (where the server decides who may change what).
+pub fn is_remote_path(p: &str) -> bool {
+    let p = p.replace('/', "\\");
+    let p = p.strip_prefix(r"\\?\").unwrap_or(&p);
+    if p.starts_with(r"\\") || p.get(..4).is_some_and(|s| s.eq_ignore_ascii_case(r"UNC\")) {
+        return true;
+    }
+    #[cfg(windows)]
+    if let Some(root) = p.get(..2).filter(|r| r.ends_with(':')) {
+        use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+        return unsafe { GetDriveTypeW(crate::wide(&format!("{root}\\")).as_ptr()) } == 4;
+    }
+    false
+}
+
+/// Moves one item to the Recycle Bin, or fails without touching it when there is none.
+pub fn bin(p: &Path) -> Result<(), String> {
+    if !has_bin(p) {
+        return Err(NO_BIN.into());
+    }
+    trash::delete(p).map_err(|e| e.to_string())
+}
+
 /// Moves `paths` to the Recycle Bin. Returns what stayed; empty when everything moved.
 pub fn recycle(paths: &[String]) -> Vec<Left> {
-    if trash::delete_all(paths).is_ok() {
-        return Vec::new();
+    let mut dirs = std::collections::HashMap::new();
+    let (paths, no_bin): (Vec<&String>, Vec<&String>) = paths.iter().partition(|p| {
+        let dir = Path::new(p.as_str()).parent().unwrap_or(Path::new(p.as_str())).to_path_buf();
+        *dirs.entry(dir).or_insert_with_key(|d| has_bin_in(d))
+    });
+    let mut left: Vec<Left> = no_bin.iter().map(|p| Left { path: p.to_string(), in_use: false, file: p.to_string(), programs: Vec::new(), reason: NO_BIN.into() }).collect();
+    if paths.is_empty() || trash::delete_all(&paths).is_ok() {
+        return left;
     }
     let there = |p: &&String| std::fs::symlink_metadata(verbatim(Path::new(p))).is_ok();
-    let mut left = Vec::new();
-    for p in paths.iter().filter(there) {
+    for p in paths.into_iter().filter(there) {
         // A virus scanner or OneDrive often has a file open for just a moment, so one more try, and each on its own:
         // one item that can't be moved shouldn't keep the others.
         if forcedel::in_use(Path::new(p)).is_some() {
@@ -55,7 +129,7 @@ fn explain(path: &str, e: &trash::Error) -> Left {
     let reason = match code {
         _ if in_use && programs.is_empty() => "It’s open in another program.",
         _ if in_use => "",
-        0x8027_0036 | 0x8027_003A => "There is no Recycle Bin on this drive.",
+        0x8027_0036 | 0x8027_003A => NO_BIN,
         0x8027_0037 => "It’s too big for the Recycle Bin.",
         0x8027_001D | 0x8027_0038 => "Its path is too long for the Recycle Bin.",
         0x8027_0021 | 0x8027_0002 | 0x8007_0005 => "Windows refused access. It may need administrator rights, or belong to another user.",
@@ -94,6 +168,18 @@ pub fn message(left: &[Left]) -> String {
 mod tests {
     use super::*;
     use std::os::windows::fs::OpenOptionsExt;
+
+    /// Windows deletes for good there and says it went well, so nothing may reach it.
+    #[test]
+    fn a_network_path_has_no_bin() {
+        assert!(!has_bin(Path::new(r"\\server.invalid\share\a.txt")) && !has_bin(Path::new(r"\\?\UNC\server.invalid\share\a.txt")));
+        let here = std::env::temp_dir().join("a.txt");
+        assert!(has_bin(&here) && has_bin(&forcedel::verbatim(&here)));
+        let p = r"\\server.invalid\share\a.txt".to_string();
+        let left = recycle(&[p.clone()]);
+        assert_eq!((left.len(), left[0].reason.as_str(), left[0].in_use), (1, NO_BIN, false));
+        assert_eq!(bin(Path::new(&p)), Err(NO_BIN.into()));
+    }
 
     #[test]
     fn says_what_is_open_and_moves_the_rest() {

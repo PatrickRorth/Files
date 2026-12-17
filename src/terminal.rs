@@ -13,9 +13,22 @@ fn start_script(path: &str, title: &str) -> String {
     format!("$Host.UI.RawUI.WindowTitle = {}; Set-Location -LiteralPath {}", ps_str(title), ps_str(path))
 }
 
-/// Opens Windows Terminal (or PowerShell) in `path` as administrator. Ok(false) when you said no to UAC.
+/// Opens a terminal in `path` as administrator: your own account through Windows' Yes/No, or another account from Files'
+/// sign-in window (PowerShell then, as Windows Terminal belongs to you). Ok(false) when you said no.
+pub fn as_admin(path: &str, auth: &crate::elevate::Auth) -> Result<bool, String> {
+    if !matches!(auth, crate::elevate::Auth::Me) {
+        let enc = encode_command(&start_script(path, "Administrator: PowerShell"));
+        return match crate::elevate::run(auth, crate::elevate::Job::Window { file: "powershell.exe", args: &format!("-NoExit -EncodedCommand {enc}") }) {
+            Ok(_) => Ok(true),
+            Err(e) if e.starts_with("CANCELLED:") => Ok(false),
+            Err(e) => Err(e),
+        };
+    }
+    as_me(path)
+}
+
 #[cfg(windows)]
-pub fn as_admin(path: &str) -> Result<bool, String> {
+fn as_me(path: &str) -> Result<bool, String> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     const SW_SHOWNORMAL: i32 = 1;
     let run = |file: &str, args: &str| -> Result<(), i32> {
@@ -88,7 +101,7 @@ pub fn as_identity(path: &str, qualified: &str, password: &str, name: &str) -> R
 }
 
 #[cfg(not(windows))]
-pub fn as_admin(_: &str) -> Result<bool, String> {
+fn as_me(_: &str) -> Result<bool, String> {
     Err("Needs Windows.".into())
 }
 #[cfg(not(windows))]

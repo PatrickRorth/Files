@@ -129,8 +129,9 @@ column), as before.
 
 Copying and moving run in a panel above the status bar: progress, speed and time left, with Pause, Resume and
 Stop. When a name already exists, Files shows both files' size and date and asks Replace (the old one goes to the
-Recycle Bin), Skip or Keep both (adds a number), optionally for the rest of the job. Errors don't stop the job;
-it lists what couldn't be copied at the end. Robocopy runs show in the same panel and keep going if you close
+Recycle Bin; on a network drive or USB stick, which have none, Files says that it is deleted for good), Skip or
+Keep both (adds a number), optionally for the rest of the job. Errors don't stop the job; it lists what couldn't
+be copied at the end, and what Windows refused you on this PC's own drives can be copied again as administrator. Robocopy runs show in the same panel and keep going if you close
 their window.
 
 Jobs that use different disks run at the same time, so a copy to a USB stick doesn't wait for one between two
@@ -172,7 +173,7 @@ puts everything back.
 
 ## Terminal as administrator or as an identity
 
-Right-click a folder for "Open Terminal as administrator" (Windows asks first). In a tab with a saved identity,
+Right-click a folder for "Open Terminal as administrator" (see [Administrator](#administrator)). In a tab with a saved identity,
 "Open PowerShell as <identity>" opens PowerShell in that folder with the identity's network access, the same way
 the tab works.
 
@@ -181,6 +182,25 @@ the tab works.
 Delete permanently (Shift+Del) also removes what Windows' own delete refuses: very long paths, names ending in
 a dot or space, read-only and system files. If the Recycle Bin refuses something, Files offers to delete it
 permanently. Files that are open in a program are listed with "Who is using this?" and Try again.
+
+**Network drives and USB sticks have no Recycle Bin.** Windows deletes for good there, even when a program asks
+for the Recycle Bin, and says it went well. So Files asks first ("Delete permanently instead?"), Replace says the
+old file is deleted for good, and Restore in Previous versions keeps the current file next to it as
+`name (before restore <date and time>)` instead.
+
+## Administrator
+
+Whenever something needs administrator rights, Files asks in a window of its own who signs in: your own account
+(when it is an administrator), one of your saved identities, or another account with its user name and password
+(`PC\admin`, `admin@mithjem`, `admin@mithjem.dk`; without a domain it is an account on this PC). Cancel stops
+it. Windows then asks Yes/No itself (UAC). A typed password is only used then: it isn't
+saved, written to a file or put on a command line, and the sign-in window is emptied afterwards.
+
+Used for: restore points (look up, make, delete), Terminal as administrator, schedules for Robocopy jobs on PCs
+where only administrators may make them, and file changes Windows refuses you on this PC's own drives: a new
+folder or file, rename, delete (for good: an administrator's Recycle Bin isn't yours), and copy or move (a
+button in the copy panel). On network drives the server decides, so Files doesn't offer it there. Installing
+updates for everyone and programs that ask for administrator rights themselves still get Windows' own prompt.
 
 ## Search by name
 
@@ -236,11 +256,11 @@ Right-click a file or folder → **Previous versions…** (or Tools → Previous
 File Explorer's Previous Versions tab, it lists the versions Windows has kept:
 
 - **Network drives and shares** (like `H:`): the file server's snapshots. No admin needed.
-- **This PC's own drives**: restore points (shadow copies). Looking them up needs admin once; Files remembers
-  the list after that.
+- **This PC's own drives**: restore points (shadow copies). Looking them up needs administrator rights once
+  (see [Administrator](#administrator)); Files remembers the list after that.
 
 Pick a date, then **Open** (folders open in a new tab, read-only, with a banner and **Restore selected**),
-**Restore** (the current one goes to the Recycle Bin), **Copy** (paste it anywhere), or **Compare with now**
+**Restore** (the current one goes to the Recycle Bin, or stays next to it on a drive without one), **Copy** (paste it anywhere), or **Compare with now**
 (folders: what was deleted, added or changed since, with checkboxes to restore). Only versions that differ are
 listed. **Advanced** shows every snapshot, Merge restore (asks about each conflict), the snapshot path, and for
 local drives: make or delete restore points and see the space they use. If no versions show, Advanced (and the

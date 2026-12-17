@@ -70,7 +70,9 @@ const KEYS = {Enter:13, Escape:27, Delete:46, Backspace:8, Tab:9, Home:36, End:3
 const OPENERS = ['open_path', 'open_copy', 'open_with', 'open_terminal', 'open_in_explorer', 'tool_end_process'];
 /** Commands that go on the internet, install something or show a Windows dialog. Tests set the answer in `app.answers`.
  *  {pass:true}: the app answers, unless the test set an answer. */
-const STUBS = {update_check:{err:'No internet during tests.'}, update_install:{ok:null}, install_info:{pass:true}};
+const STUBS = {update_check:{err:'No internet during tests.'}, update_install:{ok:null}, install_info:{pass:true},
+  // Administrator: never for real in a test (Windows' prompt). admin_info answers for real; it only reads.
+  admin_info:{pass:true}, admin_files:{ok:null}, versions_admin:{err:'CANCELLED: test'}, open_terminal_admin:{ok:true}, queue_admin:{ok:1}};
 const MODS = {Alt:1, Ctrl:2, Shift:8};
 
 export class App {
@@ -90,6 +92,8 @@ export class App {
     this.problems = []; this.opened = []; this.asked = []; this.answers = {};
     // --new-window: otherwise an open Files would take over the request, and this one would quit.
     this.proc = spawn(exe(), ['--new-window', this.dir], {stdio:'ignore', env:{...process.env, WEBVIEW2_USER_DATA_FOLDER:profile, FILES_TEST_NOTES_DIR:path.join(this.home, 'notes'),
+      // `nobin` behaves like a network drive: no Recycle Bin, and the server keeps the previous versions in `snaps`.
+      FILES_TEST_NO_BIN:path.join(this.dir, 'nobin'), FILES_TEST_SNAPSHOTS:`${path.join(this.dir, 'nobin')}|${path.join(this.home, 'snaps')}`,
       // The window may be behind others; it has to keep drawing.
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:'--remote-debugging-port=0 --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding'}});
     this.gone = new Promise(r => this.proc.once('exit', r));
@@ -238,6 +242,7 @@ export class App {
   /* ---------- around each test ---------- */
   /** Back to a clean start: one tab, no search, no window, the folder filled with `tree` again. */
   async reset(tree) {
+    await this.ev(() => document.querySelector('#adCancel')?.click());
     await this.until(() => { const c = document.querySelector('#toolClose, #setClose, #mCancel, #cmCancel, #tagCancel'); if (c && !document.querySelector('#modal').hidden) c.click(); return document.querySelector('#modal').hidden; }, 'windows to close');
     await this.ev(() => document.querySelector('#main').focus());
     await this.key('Escape'); await this.key('Escape');

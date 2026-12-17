@@ -4,7 +4,8 @@
 //! - **Server snapshots** on network shares and mapped drives (H:): the file server keeps them, and any user can
 //!   list them (FSCTL_SRV_ENUMERATE_SNAPSHOTS) and open them as `H:\@GMT-2026.12.03-10.00.00\folder\file`.
 //! - **Local restore points** (shadow copies) on this PC's own drives: listing, creating and deleting them needs
-//!   admin, so that runs through one UAC prompt and the list is remembered in %LOCALAPPDATA%\Files\shadows.json.
+//!   admin, so that goes through Files' sign-in window and Windows' Yes/No (`elevate.rs`), and the list is remembered
+//!   in shadows.json in Files' settings folder.
 //!   Reading files inside them works as you (`\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy3\folder\file`).
 //!
 //! For testing on a PC without either: FILES_TEST_SNAPSHOTS=`<live folder>|<folder with @GMT-… subfolders>`.
@@ -247,9 +248,9 @@ pub enum AdminAction {
     Delete(String),
 }
 
-/// Runs one elevated PowerShell (one UAC prompt): optionally creates or deletes a restore point, then lists all of
-/// them and the space they use. The list is remembered so later lookups don't need admin.
-pub fn admin(action: AdminAction) -> Result<Scan, String> {
+/// As administrator (Files' sign-in window, then Windows' Yes/No): optionally creates or deletes a restore point, then
+/// lists all of them and the space they use. The list is remembered so later lookups don't need admin.
+pub fn admin(action: AdminAction, auth: &crate::elevate::Auth) -> Result<Scan, String> {
     let pre = match &action {
         AdminAction::Scan => String::new(),
         AdminAction::Create(drive) => {
@@ -267,28 +268,19 @@ pub fn admin(action: AdminAction) -> Result<Scan, String> {
             format!("Get-CimInstance Win32_ShadowCopy | Where-Object {{ $_.ID -eq '{id}' }} | Remove-CimInstance\n")
         }
     };
-    let tmp = std::env::temp_dir().join(format!("files-vss-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
-    let (ps1, out) = (tmp.with_extension("ps1"), tmp.with_extension("json"));
     let script = format!(
         r#"$ErrorActionPreference = 'Stop'
-$out = '{out}'
 try {{
 {pre}$s = @(Get-CimInstance Win32_ShadowCopy | ForEach-Object {{ [pscustomobject]@{{ id = $_.ID; device = $_.DeviceObject; volume = $_.VolumeName; time = ([DateTimeOffset]$_.InstallDate).ToUnixTimeMilliseconds() }} }})
 $st = @(Get-CimInstance Win32_ShadowStorage | ForEach-Object {{ [pscustomobject]@{{ volume = $_.Volume.DeviceID; used = [uint64]$_.UsedSpace; allocated = [uint64]$_.AllocatedSpace; max = [uint64]$_.MaxSpace }} }})
-ConvertTo-Json -Depth 4 -InputObject @{{ ok = $true; shadows = $s; storage = $st }} | Set-Content -Encoding UTF8 -LiteralPath $out
+ConvertTo-Json -Depth 4 -Compress -InputObject @{{ ok = $true; shadows = $s; storage = $st }}
 }} catch {{
-ConvertTo-Json -InputObject @{{ ok = $false; error = $_.Exception.Message }} | Set-Content -Encoding UTF8 -LiteralPath $out
+ConvertTo-Json -Compress -InputObject @{{ ok = $false; error = $_.Exception.Message }}
 }}
-"#,
-        out = out.display().to_string().replace('\'', "''"),
+"#
     );
-    std::fs::write(&ps1, script).map_err(|e| e.to_string())?;
-    let res = run_elevated("powershell.exe", &format!("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{}\"", ps1.display()));
-    let _ = std::fs::remove_file(&ps1);
-    res?;
-    let text = std::fs::read_to_string(&out).map_err(|_| "The admin step didn't finish.".to_string())?;
-    let _ = std::fs::remove_file(&out);
-    parse_scan(text.trim_start_matches('\u{feff}'))
+    let text = crate::elevate::run(auth, crate::elevate::Job::Script(&script))?;
+    parse_scan(text.trim().trim_start_matches('\u{feff}'))
 }
 
 fn parse_scan(text: &str) -> Result<Scan, String> {
@@ -320,38 +312,6 @@ fn parse_scan(text: &str) -> Result<Scan, String> {
     Ok(scan)
 }
 
-#[cfg(windows)]
-fn run_elevated(file: &str, args: &str) -> Result<(), String> {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
-    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
-    let (verb, f, a) = (crate::wide("runas"), crate::wide(file), crate::wide(args));
-    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
-    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-    info.fMask = SEE_MASK_NOCLOSEPROCESS;
-    info.lpVerb = verb.as_ptr();
-    info.lpFile = f.as_ptr();
-    info.lpParameters = a.as_ptr();
-    info.nShow = 0; // SW_HIDE
-    if unsafe { ShellExecuteExW(&mut info) } == 0 || info.hProcess.is_null() {
-        return Err("CANCELLED: Admin permission wasn't given.".into());
-    }
-    let mut code = 0u32;
-    unsafe {
-        WaitForSingleObject(info.hProcess, INFINITE);
-        GetExitCodeProcess(info.hProcess, &mut code);
-        CloseHandle(info.hProcess);
-    }
-    Ok(())
-}
-#[cfg(not(windows))]
-fn run_elevated(_: &str, _: &str) -> Result<(), String> {
-    Err("Needs Windows.".into())
-}
-
-/* ---------- Listing versions ---------- */
-
-/// Where a version of `rel` (relative to the share/drive root) lives in each snapshot.
 fn snapshot_paths(path: &str) -> (String, Vec<(String, i64, String, String)>, bool, i64, String) {
     // (kind, [(id, time, path, source)], needs_admin, scanned)
     let norm = path.replace('/', "\\").trim_end_matches('\\').to_string();

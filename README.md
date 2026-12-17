@@ -45,27 +45,28 @@ and opens Files again. Or run it silently, for example from SCCM, Intune or a sc
 .\Files_x64_EN_0.2.8.exe /S
 ```
 
-`/S` installs or updates without any window (a running Files is closed first); add `/R` to start Files again
+`/S` (or `/silent`) installs or updates without any window (a running Files is closed first); add `/R` to start Files again
 afterwards. The exit code is 0 when it worked and 2 when a choice below was wrong or needs administrator rights.
 
 ### Choices when installing
 
-Add any of these to the installer's command line (written `name="value"`, in any case):
+Add any of these to the installer's command line. They are ordinary arguments, the same in cmd, PowerShell, a
+shortcut or SCCM (no `-ArgumentList`); names are in any case, and quotes are only needed around a path with spaces.
 
 | Choice | What it does |
 |---|---|
-| `Users="1"` | Only for the person installing (the default), in `%LOCALAPPDATA%\Programs\Files`. No admin rights. |
-| `Users="2"` | For everyone on the PC, in Program Files. Needs administrator rights (SCCM as SYSTEM has them). |
+| `AllUsers="1"` | Only for the person installing (the default), in `%LOCALAPPDATA%\Programs\Files`. No admin rights. |
+| `AllUsers="2"` | For everyone on the PC, in Program Files. Needs administrator rights (SCCM as SYSTEM has them). |
 | `D="C:\Programmer"` | Installs in `C:\Programmer\Files` (a folder already called `Files` is used as it is). |
 | `Settings="D:\Settings"` | Keeps settings in `D:\Settings\Files`, a hidden folder. `%USERNAME%` and other variables work. |
 | `Updates="0"` | Files doesn't look for updates; `Updates="1"` turns it back on (the default). |
 
 ```powershell
-.\Files_x64_EN_0.2.8.exe /S Users="2" D="C:\Programmer" Settings="D:\Settings\%USERNAME%" Updates="0"
+.\Files_x64_EN_0.2.8.exe /silent Updates="0" AllUsers="2" D="C:\Programmer" Settings="D:\Settings\%USERNAME%"
 ```
 
 `Settings` and `Updates` are kept in `files.ini` next to `files.exe`, and an update that doesn't give them keeps
-what was chosen. An update without `Users` follows the Files that is installed; one installed for everyone is only
+what was chosen. An update without `AllUsers` follows the Files that is installed; one installed for everyone is only
 updated by an administrator, and Files says so in Settings › About instead of offering updates. Moving settings
 with `Settings=` starts with fresh settings; nothing is copied from the old place. The installer is
 `installer/installer.nsi`: Tauri's template with the changes marked "Files:".

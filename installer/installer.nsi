@@ -3,12 +3,13 @@
 ;
 ; 1. A newer installer over an older Files is an update, however it is started:
 ;   - double-clicked: no pages and no questions, a progress bar, and Files opens again when it is done
-;   - /S (SCCM, Intune, a script): silent as before, now also without adding shortcuts that were removed
+;   - /S or /silent (SCCM, Intune, a script): silent as before, now also without adding shortcuts that were removed
 ;   Settings and shortcuts are kept, like the in-app updater (/P /UPDATE). Installing the same or an older version
 ;   still shows the normal pages.
-; 2. Choices for administrators, written name="value" (any case):
-;   Users="1"           only for the person installing (the default), in %LOCALAPPDATA%\Programs\Files
-;   Users="2"           for everyone on the PC, in Program Files (needs administrator rights)
+; 2. Ordinary arguments, from cmd, PowerShell or SCCM, names in any case:
+;   /S or /silent       no window
+;   AllUsers="1"        only for the person installing (the default), in %LOCALAPPDATA%\Programs\Files
+;   AllUsers="2"        for everyone on the PC, in Program Files (needs administrator rights)
 ;   D="C:\Programmer"   where Files goes: C:\Programmer\Files (a folder already called Files is used as it is)
 ;   Settings="D:\x"     where settings are kept: D:\x\Files, hidden. %USERNAME% and the like work (read by Files)
 ;   Updates="0"         Files doesn't look for updates; "1" turns it back on
@@ -112,7 +113,7 @@ Var InstallerArgs
 Var PassiveMode    ; /P
 Var UpdateMode     ; /UPDATE
 Var FilesUpdate    ; Files: a newer version over an older one
-Var FilesUsers     ; Files: Users=
+Var FilesUsers     ; Files: AllUsers=
 Var FilesSettings  ; Files: Settings=
 Var FilesUpdates   ; Files: Updates=
 Var NoShortcutMode ; /NS
@@ -200,9 +201,13 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !define MULTIUSER_INSTALLMODEPAGE_SHOWUSERNAME
   !define MULTIUSER_INSTALLMODE_FUNCTION SetMultiUserInstallLocation
   !define MULTIUSER_EXECUTIONLEVEL Highest
-  ; Files: only for the person installing, unless Users="2" or the install-mode page says otherwise
+  ; Files: only for the person installing, unless AllUsers="2" or the install-mode page says otherwise
   !define MULTIUSER_INSTALLMODE_DEFAULT_CURRENTUSER
   !include MultiUser.nsh
+  ; Files: starts with the rights it was given (MultiUser.nsh asked for "highest"), so cmd and PowerShell can run it
+  ; directly: with "highest", an administrator's PowerShell gets "requires elevation" and needs Start-Process. Rights
+  ; are asked for only when Files goes in for everyone (FilesNeedAdmin).
+  RequestExecutionLevel user
 !endif
 
 ; Installer icon, unless an installer hook already defined one
@@ -334,20 +339,55 @@ LangString choowHowToInstall 0 ""
   !include "{{this}}"
 {{/each}}
 
-; Files: the value of name="value" on the command line, or "" when it isn't there.
-Function FilesOption
-  Exch $R1
+; Files: reads the command line the way Windows splits it for every program (CommandLineToArgvW), so it takes
+; ordinary arguments: Settings="C:\My settings" and "Settings=C:\My settings" are the same, typed in cmd, PowerShell
+; (no -ArgumentList needed) or given by SCCM. Names are in any case.
+;   "name="  the value after the last name=..., or "" when it isn't there
+;   "/flag"  "1" when the argument is there, else ""
+Function FilesArg
+  Exch $R1 ; what to look for
   Push $R0
-  ${GetParameters} $R0
-  ClearErrors
-  ${GetOptions} " $R0" " $R1=" $R1
-  ${IfThen} ${Errors} ${|} StrCpy $R1 "" ${|}
+  Push $R2
+  Push $R3
+  Push $R4
+  Push $R5
+  Push $R6
+  Push $R7
+  StrCpy $R5 ""
+  System::Call 'kernel32::GetCommandLineW()p.R0'
+  System::Call 'shell32::CommandLineToArgvW(pR0, *i.R2)p.R0'
+  ${If} $R0 P<> 0
+    StrCpy $R3 1 ; argument 0 is the installer itself
+    ${DoWhile} $R3 < $R2
+      IntOp $R4 $R3 * ${NSIS_PTR_SIZE}
+      IntPtrOp $R4 $R0 + $R4
+      System::Call '*$R4(p.R4)'
+      System::Call '*$R4(&w${NSIS_MAX_STRLEN} .R4)'
+      StrCpy $R6 $R1 "" -1
+      ${If} $R6 == "="
+        StrLen $R7 $R1
+        StrCpy $R6 $R4 $R7
+        ${IfThen} $R6 == $R1 ${|} StrCpy $R5 $R4 "" $R7 ${|}
+      ${ElseIf} $R4 == $R1
+        StrCpy $R5 "1"
+      ${EndIf}
+      IntOp $R3 $R3 + 1
+    ${Loop}
+    System::Call 'kernel32::LocalFree(pR0)'
+  ${EndIf}
+  StrCpy $R1 $R5
+  Pop $R7
+  Pop $R6
+  Pop $R5
+  Pop $R4
+  Pop $R3
+  Pop $R2
   Pop $R0
   Exch $R1
 FunctionEnd
 !macro FilesOption name var
-  Push "${name}"
-  Call FilesOption
+  Push "${name}="
+  Call FilesArg
   Pop ${var}
 !macroend
 
@@ -362,13 +402,38 @@ FunctionEnd
   Quit
 !macroend
 
-; Files: Users= already chose, so the page asking for whom to install isn't shown.
+; Files: installing for everyone needs administrator rights. An administrator in a normal window is asked by Windows
+; (UAC), and the installer starts again with those rights and the same arguments. Silent, there is nobody to ask, so it
+; stops with the message and exit code 2 (SCCM and an administrator's command prompt already have the rights).
+!macro FilesNeedAdmin message
+  ${IfNot} ${Silent}
+    UserInfo::GetOriginalAccountType
+    Pop $R4
+    ${If} $R4 == "Admin"
+      ${GetParameters} $R4
+      ClearErrors
+      ExecShell "runas" "$EXEPATH" "$R4"
+      ${IfNot} ${Errors}
+        Quit
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  !insertmacro FilesFail "${message}"
+!macroend
+
+; Files: AllUsers= already chose, so the page asking for whom to install isn't shown.
 Function FilesSkipInstallMode
   ${IfThen} $PassiveMode = 1 ${|} Abort ${|}
   ${IfThen} $FilesUsers != "" ${|} Abort ${|}
 FunctionEnd
 
 Function .onInit
+  ; Files: /silent (any case) is the same as NSIS's own /S.
+  Push "/silent"
+  Call FilesArg
+  Pop $R2
+  ${IfThen} $R2 == "1" ${|} SetSilent silent ${|}
+
   ${GetParameters} $InstallerArgs
   ${GetOptions} $InstallerArgs "/P" $PassiveMode
   ${IfNot} ${Errors}
@@ -386,14 +451,14 @@ Function .onInit
   ${EndIf}
 
   ; Files: the administrator's choices
-  !insertmacro FilesOption "Users" $FilesUsers
+  !insertmacro FilesOption "AllUsers" $FilesUsers
   !insertmacro FilesOption "Settings" $FilesSettings
   !insertmacro FilesOption "Updates" $FilesUpdates
   !insertmacro FilesOption "D" $R2
   ${If} $FilesUsers != ""
   ${AndIf} $FilesUsers != "1"
   ${AndIf} $FilesUsers != "2"
-    !insertmacro FilesFail "Users=$\"$FilesUsers$\" isn't a choice. Use Users=$\"1$\" (only you) or Users=$\"2$\" (everyone on this PC)."
+    !insertmacro FilesFail "AllUsers=$\"$FilesUsers$\" isn't a choice. Use AllUsers=$\"1$\" (only you) or AllUsers=$\"2$\" (everyone on this PC)."
   ${EndIf}
   ${If} $FilesUpdates != ""
   ${AndIf} $FilesUpdates != "0"
@@ -453,13 +518,13 @@ Function .onInit
   !if "${INSTALLMODE}" == "both"
     !insertmacro MULTIUSER_INIT
 
-    ; Files: for whom. Users= decides; without it an update follows the Files that is there.
+    ; Files: for whom. AllUsers= decides; without it an update follows the Files that is there.
     ${If} $FilesUsers == "2"
       ${If} $MultiUser.Privileges == "Admin"
       ${OrIf} $MultiUser.Privileges == "Power"
         Call MultiUser.InstallMode.AllUsers
       ${Else}
-        !insertmacro FilesFail "Users=$\"2$\" installs Files for everyone on this PC, which needs administrator rights. Run the installer as an administrator."
+        !insertmacro FilesNeedAdmin "AllUsers=$\"2$\" installs Files for everyone on this PC, which needs administrator rights. Run the installer as an administrator."
       ${EndIf}
     ${ElseIf} $FilesUsers == "1"
       Call MultiUser.InstallMode.CurrentUser
@@ -473,7 +538,7 @@ Function .onInit
           Call MultiUser.InstallMode.AllUsers
           StrCpy $FilesUsers "2"
         ${Else}
-          !insertmacro FilesFail "Files is installed for everyone on this PC, so it is updated by an administrator. Run the installer as an administrator, or add Users=$\"1$\" to install a copy only for you."
+          !insertmacro FilesNeedAdmin "Files is installed for everyone on this PC, so it is updated by an administrator. Run the installer as an administrator, or add AllUsers=$\"1$\" to install a copy only for you."
         ${EndIf}
       ${EndIf}
     ${EndIf}

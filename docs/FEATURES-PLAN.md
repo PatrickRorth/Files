@@ -383,3 +383,13 @@ Log:
     own, "coming back to the window doesn't search again" searches all of C:, which takes over 15 s on this PC.
   - Not tested: Properties or Open with from the helper, a real crashing extension, video/audio previews, a mapped
     drive letter to an offline server, dragging to the desktop by hand.
+- 2026-12-17: The installer takes ordinary arguments:
+  `Files_x64_EN_<ver>.exe /silent Updates="0" AllUsers="2" D="C:\Programmer" Settings="C:\Test"`, typed straight
+  into cmd or PowerShell (no Start-Process -ArgumentList). The command line is split by Windows (CommandLineToArgvW),
+  so quotes work as for any program, also around a path with spaces. `/silent` is the same as `/S`; `Users=` is now
+  `AllUsers=`. The installer starts with the rights it is given (it asked for "highest", which made an administrator's
+  PowerShell refuse to start it): for everyone it needs an administrator; in a window, an administrator is asked by
+  Windows (UAC), silent it stops with exit code 2. Tested (not as administrator): that exact command gives exit 2 and
+  installs nothing, from PowerShell and cmd; AllUsers="3" gives exit 2; AllUsers="1" with D= and Settings= paths with
+  spaces installed into that folder with the right files.ini, and uninstalled silently. Not tested: as an administrator
+  (AllUsers="2", the UAC prompt, an in-app update of a Files installed for everyone), SCCM.

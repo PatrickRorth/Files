@@ -1254,6 +1254,24 @@ fn tool_sizemap_top(scans: tauri::State<'_, tools::sizemap::Scans>, job: u64) ->
 }
 
 #[tauri::command]
+fn tool_sizemap_stats(scans: tauri::State<'_, tools::sizemap::Scans>, job: u64) -> Res<tools::sizemap::Stats> {
+    let scan = scans.get(job)?;
+    let s = scan.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(s.stats())
+}
+
+#[tauri::command]
+async fn tool_sizemap_map(scans: tauri::State<'_, tools::sizemap::Scans>, job: u64, path: String, depth: u32) -> Res<tools::sizemap::MapNode> {
+    let scans = scans.inner().clone();
+    blocking(move || {
+        let scan = scans.get(job)?;
+        let s = scan.lock().unwrap_or_else(|e| e.into_inner());
+        s.map(&path, depth)
+    })
+    .await
+}
+
+#[tauri::command]
 fn tool_sizemap_forget(scans: tauri::State<'_, tools::sizemap::Scans>, job: u64, path: String, size: u64, files: u64, dir: bool) -> Res<tools::sizemap::Summary> {
     let scan = scans.get(job)?;
     let mut s = scan.lock().unwrap_or_else(|e| e.into_inner());
@@ -2256,6 +2274,8 @@ fn main() {
             tool_sizemap_scan,
             tool_sizemap_children,
             tool_sizemap_top,
+            tool_sizemap_stats,
+            tool_sizemap_map,
             tool_sizemap_forget,
             tool_sizemap_close,
             tool_image_convert,

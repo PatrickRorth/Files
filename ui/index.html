@@ -677,6 +677,40 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 .zact .ic{width:14px;height:14px}
 .zmore{padding:8px 12px;color:var(--fg3);font-size:12px}
 .zfiles .zrow{grid-template-columns:22px minmax(0,1fr) 78px 96px 64px}
+.tool.huge{width:min(1320px,100%);height:min(880px,86vh)}
+.tool.huge .tool-body{flex:1}
+.zhead{display:grid;align-items:center;gap:10px;padding:0 10px;height:28px;position:sticky;top:0;z-index:1;background:var(--raise);border-bottom:1px solid var(--line);font-size:11.5px;color:var(--fg3)}
+.zhead button{color:inherit;text-align:left;font:inherit;padding:0}
+.zhead .r{text-align:right}
+.zhead button.on{color:var(--fg);font-weight:600}
+.ztree .zrow,.ztree .zhead{grid-template-columns:minmax(0,1fr) minmax(90px,200px) 48px 78px 74px 96px 64px}
+.ztree .zname,.ztypes .zname,.zagesw .zname{display:flex;align-items:center;gap:6px;min-width:0}
+.zn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ztw{display:grid;place-items:center;width:16px;height:16px;flex:none;color:var(--fg3);transition:transform .12s}
+.ztw.open{transform:rotate(90deg)}
+.ztw .ic{width:12px;height:12px}
+.zroot{font-weight:600;cursor:default!important}
+.ztypes .zrow,.ztypes .zhead,.zagesw .zrow,.zagesw .zhead{grid-template-columns:minmax(0,1fr) minmax(90px,240px) 78px 52px 74px 78px}
+.zsw{width:10px;height:10px;border-radius:3px;flex:none}
+.zstackw{padding:14px 12px 10px;border-bottom:1px solid var(--line)}
+.zstack{display:flex;height:22px;border-radius:6px;overflow:hidden;gap:1px;background:var(--line)}
+.zstack i{display:block;height:100%}
+.zlegend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:12px;color:var(--fg2)}
+.zlegend span{display:inline-flex;align-items:center;gap:5px}
+.zlegend i{width:10px;height:10px;border-radius:3px}
+.zages{display:flex;align-items:flex-end;gap:18px;height:240px;padding:16px 20px 10px;border-bottom:1px solid var(--line)}
+.zcol{flex:1;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;font-size:12px;color:var(--fg2)}
+.zcol i{width:100%;max-width:110px;min-height:2px;background:var(--accent);border-radius:6px 6px 0 0}
+.zcol b{font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums}
+.zmap{position:relative;flex:1;min-height:240px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.zt{position:absolute;box-sizing:border-box;border:1px solid var(--bg);border-radius:3px;overflow:hidden;cursor:pointer}
+.zt:hover{box-shadow:inset 0 0 0 2px var(--accent)}
+.zfilesbox{cursor:pointer;background-image:repeating-linear-gradient(45deg,transparent 0 6px,color-mix(in srgb,var(--fg) 6%,transparent) 6px 7px)}
+.zl{display:block;padding:2px 5px;font-size:11px;font-weight:600;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zl small{font-weight:400;color:var(--fg2)}
+.zchip{display:inline-flex;align-items:center;gap:4px;padding:0 4px 0 10px;height:26px;border-radius:13px;background:var(--accent-soft);color:var(--fg);font-size:12px}
+.zchip .iconbtn{width:22px;height:22px}
+.zchip .ic{width:12px;height:12px}
 .igrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
 .ilist{border:1px solid var(--line);border-radius:10px;max-height:150px;overflow:auto;font-size:12.5px}
 .ilist div{display:flex;gap:10px;padding:5px 10px;border-bottom:1px solid var(--line)}
@@ -3080,72 +3114,211 @@ function openHash(ctx = {}){
 /* Tool 2: Folder size map */
 const zDate = t => new Date(t).toLocaleDateString(undefined, {year:"numeric", month:"short", day:"numeric"});
 function openSizemap(ctx = {}){
-  let scanJob = 0, view = 'folders', root = '', cur = '', sum = null, items = [], top = [], age = 0;
-  const w = toolWindow('Folder size map', 'size', `
+  // Like TreeSize: a tree that unfolds in place, a map of boxes sized by what they hold, file types, age, largest files.
+  let scanJob = 0, view = 'tree', root = '', mapAt = '', sum = null, top = [], stats = null, age = 0, onlyExt = null, sortBy = 'size';
+  const kids = new Map(), open = new Set(), maps = new Map();
+  const w = toolWindow('Folder size map', 'treemap', `
     <div class="trow" style="align-items:flex-end"><label class="tfield" style="flex:1"><span>Folder or drive</span><input id="zPath" spellcheck="false" autocomplete="off" placeholder="For example C:\\"></label><button class="btn primary" id="zGo">Scan</button><button class="btn" id="zStop" hidden>Stop</button></div>
     <div class="trow"><span class="tprog" id="zProg" hidden><i></i></span><span class="thint" id="zState"></span></div>
     <div class="zres" id="zRes" hidden>
-      <div class="trow"><div class="seg tseg" role="group" aria-label="Show"><button data-v="folders">Folders</button><button data-v="files">Largest files</button></div>
-        <label class="tfield" id="zAgeW" hidden style="flex-direction:row;align-items:center;gap:6px"><span>Last changed</span><select id="zAge"><option value="0">Any time</option><option value="30">More than 30 days ago</option><option value="182">More than 6 months ago</option><option value="365">More than a year ago</option><option value="1095">More than 3 years ago</option></select></label>
+      <div class="trow"><div class="seg tseg" role="group" aria-label="Show"><button data-v="tree">Tree</button><button data-v="map">Map</button><button data-v="types">File types</button><button data-v="ages">Age</button><button data-v="files">Largest files</button></div>
+        <label class="tfield" id="zAgeW" hidden style="flex-direction:row;align-items:center;gap:6px"><span style="white-space:nowrap">Last changed</span><select id="zAge"><option value="0">Any time</option><option value="30">More than 30 days ago</option><option value="182">More than 6 months ago</option><option value="365">More than a year ago</option><option value="1095">More than 3 years ago</option></select></label>
+        <span class="zchip" id="zExt" hidden></span>
         <span class="thint" id="zSum" style="margin-left:auto"></span></div>
       <div class="zcrumbs" id="zCrumbs"></div>
       <div class="zlist" id="zList"></div>
-    </div>`, () => { cancelJob(); if (scanJob) invoke('tool_sizemap_close', {job:scanJob}).catch(() => {}); });
-  w.classList.add('wide');
+      <div class="zmap" id="zMap" hidden></div>
+    </div>`, () => { cancelJob(); ro.disconnect(); if (scanJob) invoke('tool_sizemap_close', {job:scanJob}).catch(() => {}); });
+  w.classList.add('wide', 'huge');
   const $w = q => w.querySelector(q);
   $w('#zPath').value = ctx.path || curFolder() || (S.drives[0] && S.drives[0].path) || '';
   toolDrop = paths => { if (paths[0]){ $w('#zPath').value = paths[0]; $w('#zGo').click(); } };
+  const COLORS = ['blue', 'green', 'orange', 'purple', 'red', 'yellow'];
+  const pct = (a, b) => { const v = b ? a / b * 100 : 0; return (v < 10 && v > 0 ? v.toFixed(1) : v.toFixed(0)) + '%'; };
+  const extName = e => e ? '.' + e : 'No extension';
+  const extOf = n => { const i = n.lastIndexOf('.'); return i > 0 ? n.slice(i + 1).toLowerCase() : ''; };
+  const AGES = ['Under 1 month', '1–6 months', '6–12 months', '1–3 years', 'Over 3 years'];
+  const acts = `<span class="zact"><button class="iconbtn" data-zopen title="Show in Files">${ic('open')}</button><button class="iconbtn" data-zdel title="Move to the Recycle Bin">${ic('trash')}</button></span>`;
+  const rowData = x => `data-path="${esc(x.path)}" data-size="${x.size}" data-files="${x.files}" data-dir="${x.dir ? 1 : ''}" title="${esc(x.path)}"`;
   const setView = v => {
     view = v; w.querySelectorAll('[data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-    $w('#zAgeW').hidden = v !== 'files'; $w('#zCrumbs').hidden = v !== 'folders'; draw();
+    $w('#zAgeW').hidden = v !== 'files'; $w('#zExt').hidden = v !== 'files' || onlyExt === null;
+    $w('#zCrumbs').hidden = v !== 'map'; $w('#zMap').hidden = v !== 'map'; $w('#zList').hidden = v === 'map';
+    draw();
   };
   w.querySelectorAll('[data-v]').forEach(b => b.onclick = () => setView(b.dataset.v));
   $w('#zAge').onchange = () => { age = +$w('#zAge').value; draw(); };
-  const acts = `<span class="zact"><button class="iconbtn" data-zopen title="Show in Files">${ic('open')}</button><button class="iconbtn" data-zdel title="Move to the Recycle Bin">${ic('trash')}</button></span>`;
+
+  async function children(p){
+    if (!kids.has(p)) kids.set(p, await invoke('tool_sizemap_children', {job:scanJob, path:p}));
+    return kids.get(p);
+  }
+  const SORTS = {size:(a, b) => b.size - a.size, name:(a, b) => a.name.localeCompare(b.name, undefined, {numeric:true}), files:(a, b) => b.files - a.files || b.size - a.size, modified:(a, b) => (b.modified || 0) - (a.modified || 0)};
+  function drawTree(list){
+    const rows = [];
+    const add = (p, parentSize, depth) => {
+      const all = (kids.get(p) || []).slice().sort(SORTS[sortBy]);
+      for (const x of all.slice(0, 400)){
+        rows.push({x, depth, parentSize});
+        if (x.dir && open.has(x.path) && kids.has(x.path)) add(x.path, x.size, depth + 1);
+      }
+      if (all.length > 400) rows.push({more:all.length - 400, depth});
+    };
+    rows.push({x:{name:root, path:root, dir:true, size:sum.size, files:sum.files, modified:0}, depth:0, parentSize:sum.size, root:true});
+    add(root, sum.size, 1);
+    const head = (k, l, cls = '') => `<button class="${cls}${sortBy === k ? ' on' : ''}" data-zsort="${k}">${l}</button>`;
+    list.className = 'zlist ztree';
+    list.innerHTML = `<div class="zhead">${head('name', 'Name')}<span>Part of the folder above</span><span></span>${head('size', 'Size', 'r')}${head('files', 'Files', 'r')}${head('modified', 'Last changed', 'r')}<span></span></div>` + rows.map(r => {
+      if (r.more) return `<div class="zmore" style="padding-left:${12 + r.depth * 18}px">…and ${plural(r.more, 'smaller item')}</div>`;
+      const x = r.x, isOpen = r.root || open.has(x.path), part = r.parentSize ? x.size / r.parentSize : 0;
+      return `<div class="zrow${x.dir ? ' dir' : ''}${r.root ? ' zroot' : ''}" ${rowData(x)}>
+        <span class="zname" style="padding-left:${r.depth * 18}px"><span class="ztw${x.dir && !r.root ? '' : ' none'}${isOpen ? ' open' : ''}">${x.dir && !r.root ? ic('fwd') : ''}</span><span class="zic">${ic(x.dir ? 'folder' : 'doc')}</span><span class="zn">${esc(r.root ? x.path : x.name)}</span></span>
+        <span class="zbarc"><i style="width:${(part * 100).toFixed(1)}%;opacity:${Math.max(.35, 1 - r.depth * .15)}"></i></span><span class="zpct">${pct(x.size, r.parentSize)}</span>
+        <span class="zsz mono">${fmtSize(x.size)}</span><span class="zcnt">${x.dir ? x.files.toLocaleString() : ''}</span><span class="zcnt">${x.modified ? zDate(x.modified) : ''}</span>${r.root ? '<span></span>' : acts}</div>`;
+    }).join('');
+  }
+  // Squarified treemap: rows of boxes along the shorter side, so boxes stay close to square.
+  function squarify(list, x, y, w, h){
+    const out = [], total = list.reduce((a, b) => a + b.size, 0);
+    if (!total || w < 1 || h < 1) return out;
+    const scale = w * h / total;
+    let i = 0;
+    while (i < list.length){
+      const side = Math.min(w, h);
+      let s = 0, mn = Infinity, mx = 0, j = i, prev = Infinity;
+      while (j < list.length){
+        const a = list[j].size * scale, s2 = s + a, mn2 = Math.min(mn, a), mx2 = Math.max(mx, a);
+        const worst = Math.max(side * side * mx2 / (s2 * s2), s2 * s2 / (side * side * mn2));
+        if (worst > prev) break;
+        prev = worst; s = s2; mn = mn2; mx = mx2; j++;
+      }
+      const thick = s / side;
+      let off = 0;
+      for (let k = i; k < j; k++){
+        const len = list[k].size * scale / thick;
+        out.push(w >= h ? {it:list[k], x, y:y + off, w:thick, h:len} : {it:list[k], x:x + off, y, w:len, h:thick});
+        off += len;
+      }
+      if (w >= h){ x += thick; w -= thick; } else { y += thick; h -= thick; }
+      i = j;
+    }
+    return out;
+  }
+  function drawMap(){
+    const box = $w('#zMap'), node = maps.get(mapAt);
+    const crumbs = chain(mapAt).filter(p => samePath(p, root) || isInside(p, root));
+    $w('#zCrumbs').innerHTML = crumbs.map((p, i) => (i ? ic('fwd') : '') + `<button data-zgo="${esc(p)}">${esc(i ? baseName(p) : (baseName(p) || p))}</button>`).join('') + `<span class="thint" style="margin-left:auto">Click a folder to go into it, right-click for more.</span>`;
+    if (!node){ box.innerHTML = '<div class="zmore">Drawing…</div>'; return; }
+    const W = box.clientWidth, H = box.clientHeight, parts = [];
+    const lay = (n, x, y, w, h, depth) => {
+      const items = n.children.map(c => ({...c, dir:true, color:COLORS[depth % COLORS.length]}));
+      if (n.own > 0) items.push({name:plural(n.ownFiles, 'file'), path:n.path, size:n.own, files:n.ownFiles, files_of:n.path, color:null});
+      items.sort((a, b) => b.size - a.size);
+      for (const r of squarify(items, x, y, w, h)){
+        if (r.w < 2 || r.h < 2) continue;
+        const it = r.it, label = r.w > 36 && r.h > 15, tip = `${it.files_of ? `Files directly in ${baseName(it.path) || it.path}` : it.path}\n${fmtSize(it.size)} · ${pct(it.size, sum.size)} of the scan · ${plural(it.files, 'file')}`;
+        const bg = it.color ? `color-mix(in srgb, var(--t-${it.color}) 42%, var(--bg))` : 'var(--hover)';
+        parts.push(`<div class="zt${it.files_of ? ' zfilesbox' : ''}" style="left:${r.x.toFixed(1)}px;top:${r.y.toFixed(1)}px;width:${r.w.toFixed(1)}px;height:${r.h.toFixed(1)}px;background:${bg}" ${it.files_of ? `data-zfiles="${esc(it.path)}"` : `data-zmap="${esc(it.path)}" data-size="${it.size}" data-files="${it.files}" data-dir="1"`} title="${esc(tip)}">${label ? `<span class="zl">${esc(it.name)} <small>${fmtSize(it.size)}</small></span>` : ''}</div>`);
+        // A folder with folders inside keeps a strip for its name and shows what it holds below it.
+        if (!it.files_of && it.children && it.children.length && r.w > 30 && r.h > 34) lay(it, r.x + 3, r.y + 18, r.w - 6, r.h - 21, depth + 1);
+      }
+    };
+    lay(node, 0, 0, W, H, 0);
+    box.innerHTML = parts.join('') || '<div class="zmore">This folder is empty.</div>';
+  }
+  async function showMap(p){
+    mapAt = p;
+    if (!maps.has(p)){ drawMap(); try { maps.set(p, await invoke('tool_sizemap_map', {job:scanJob, path:p, depth:4})); } catch (e){ return err(e); } }
+    if (view === 'map' && mapAt === p) drawMap();
+  }
+  const ro = new ResizeObserver(() => { if (view === 'map' && sum) drawMap(); });
+  ro.observe($w('#zMap'));
+  function drawTypes(list){
+    const t = stats.types, total = sum.size || 1, max = Math.max(1, ...t.map(x => x.size));
+    const big = t.slice(0, 10), rest = total - big.reduce((a, b) => a + b.size, 0);
+    const col = i => `var(--t-${COLORS[i % COLORS.length]})`;
+    list.className = 'zlist ztypes';
+    list.innerHTML = `<div class="zstackw"><div class="zstack">${big.map((x, i) => `<i style="width:${(x.size / total * 100).toFixed(2)}%;background:${col(i)};opacity:${i < 6 ? 1 : .55}" title="${esc(extName(x.ext))} · ${fmtSize(x.size)}"></i>`).join('')}<i style="flex:1;background:var(--line2)" title="Other types · ${fmtSize(rest)}"></i></div>
+      <div class="zlegend">${big.map((x, i) => `<span><i style="background:${col(i)};opacity:${i < 6 ? 1 : .55}"></i>${esc(extName(x.ext))} ${pct(x.size, total)}</span>`).join('')}${rest > 0 ? `<span><i style="background:var(--line2)"></i>Other ${pct(rest, total)}</span>` : ''}</div></div>
+      <div class="zhead"><span>Type</span><span></span><span class="r">Size</span><span class="r">Share</span><span class="r">Files</span><span class="r">Average</span></div>` +
+      t.map((x, i) => `<div class="zrow dir" data-zext="${esc(x.ext)}" title="Show the largest ${esc(extName(x.ext))} files">
+        <span class="zname"><i class="zsw" style="background:${i < 10 ? col(i) : 'var(--line2)'};opacity:${i < 6 || i >= 10 ? 1 : .55}"></i><span class="zn">${esc(extName(x.ext))}</span></span>
+        <span class="zbarc"><i style="width:${(x.size / max * 100).toFixed(1)}%"></i></span><span class="zsz mono">${fmtSize(x.size)}</span><span class="zpct">${pct(x.size, total)}</span>
+        <span class="zcnt">${x.files.toLocaleString()}</span><span class="zcnt">${fmtSize(Math.round(x.size / Math.max(1, x.files)))}</span></div>`).join('') +
+      (stats.otherTypes.files ? `<div class="zmore">…and ${plural(stats.otherTypes.files, 'file')} of other types, ${fmtSize(stats.otherTypes.size)}.</div>` : '');
+  }
+  function drawAges(list){
+    const a = stats.ages, max = Math.max(1, ...a.map(x => x.size)), total = sum.size || 1;
+    list.className = 'zlist zagesw';
+    list.innerHTML = `<div class="zages">${a.map((x, i) => `<div class="zcol" title="${AGES[i]}: ${fmtSize(x.size)} in ${plural(x.files, 'file')}"><b>${fmtSize(x.size)}</b><i style="height:${(x.size / max * 100).toFixed(1)}%"></i><span>${AGES[i]}</span></div>`).join('')}</div>
+      <div class="zhead"><span>Last changed</span><span></span><span class="r">Size</span><span class="r">Share</span><span class="r">Files</span><span></span></div>` +
+      a.map((x, i) => `<div class="zrow"><span class="zname"><span class="zn">${AGES[i]}</span></span><span class="zbarc"><i style="width:${(x.size / max * 100).toFixed(1)}%"></i></span><span class="zsz mono">${fmtSize(x.size)}</span><span class="zpct">${pct(x.size, total)}</span><span class="zcnt">${x.files.toLocaleString()}</span><span></span></div>`).join('') +
+      `<div class="zmore">Counted when the folder was scanned. For the files themselves, see Largest files with “Last changed”.</div>`;
+  }
+  function drawFiles(list){
+    const cut = age ? Date.now() - age * DAY : Infinity;
+    const rows = top.filter(t => t.modified && t.modified < cut && (onlyExt === null || extOf(t.name) === onlyExt));
+    $w('#zExt').hidden = onlyExt === null;
+    $w('#zExt').innerHTML = onlyExt === null ? '' : `Only ${esc(extName(onlyExt))} <button class="iconbtn" data-zextoff aria-label="Show all types">${ic('x')}</button>`;
+    list.className = 'zlist zfiles';
+    list.innerHTML = rows.length ? rows.map(t => `<div class="zrow" ${rowData({...t, files:1, dir:false})}>
+      <span class="zic">${ic('doc')}</span><span class="zname">${esc(t.name)}<small>${esc(parentOf(t.path) || '')}</small></span>
+      <span class="zsz mono">${fmtSize(t.size)}</span><span class="zcnt">${t.modified ? zDate(t.modified) : ''}</span>${acts}</div>`).join('')
+      + `<div class="zmore">The ${plural(top.length, 'largest file')} of the scan.</div>`
+      : `<div class="zmore">No large files match.</div>`;
+  }
   function draw(){
     if (!sum) return;
     $w('#zSum').textContent = `${fmtSize(sum.size)} in ${plural(sum.files, 'file')} and ${plural(sum.dirs, 'folder')}${sum.errors ? ` · ${plural(sum.errors, 'folder')} couldn’t be read` : ''}${sum.partial ? ' · stopped early' : ''}`;
     const list = $w('#zList');
-    if (view === 'folders'){
-      const crumbs = chain(cur).filter(p => samePath(p, root) || isInside(p, root));
-      $w('#zCrumbs').innerHTML = crumbs.map((p, i) => (i ? ic('fwd') : '') + `<button data-zgo="${esc(p)}">${esc(i ? baseName(p) : (baseName(p) || p))}</button>`).join('');
-      const total = items.reduce((a, b) => a + b.size, 0) || 1, max = Math.max(1, ...items.map(x => x.size));
-      list.className = 'zlist';
-      list.innerHTML = items.length ? items.slice(0, 400).map(x => `<div class="zrow${x.dir ? ' dir' : ''}" data-path="${esc(x.path)}" data-size="${x.size}" data-files="${x.files}" data-dir="${x.dir ? 1 : ''}" title="${esc(x.path)}">
-        <span class="zic">${ic(x.dir ? 'folder' : 'doc')}</span><span class="zname">${esc(x.name)}</span>
-        <span class="zbarc"><i style="width:${(x.size / max * 100).toFixed(1)}%"></i></span><span class="zsz mono">${fmtSize(x.size)}</span>
-        <span class="zpct">${(x.size / total * 100).toFixed(x.size / total < .1 ? 1 : 0)}%</span><span class="zcnt">${x.dir ? plural(x.files, 'file') : (x.modified ? zDate(x.modified) : '')}</span>${acts}</div>`).join('')
-        + (items.length > 400 ? `<div class="zmore">…and ${plural(items.length - 400, 'smaller item')}</div>` : '') : `<div class="zmore">This folder is empty.</div>`;
-    } else {
-      const cut = age ? Date.now() - age * DAY : Infinity;
-      const rows = top.filter(t => t.modified && t.modified < cut);
-      list.className = 'zlist zfiles';
-      list.innerHTML = rows.length ? rows.map(t => `<div class="zrow" data-path="${esc(t.path)}" data-size="${t.size}" data-files="1" data-dir="" title="${esc(t.path)}">
-        <span class="zic">${ic('doc')}</span><span class="zname">${esc(t.name)}<small>${esc(parentOf(t.path) || '')}</small></span>
-        <span class="zsz mono">${fmtSize(t.size)}</span><span class="zcnt">${t.modified ? zDate(t.modified) : ''}</span>${acts}</div>`).join('')
-        : `<div class="zmore">No large files match.</div>`;
-    }
+    if (view === 'tree') drawTree(list);
+    else if (view === 'map') showMap(mapAt || root);
+    else if (view === 'types') drawTypes(list);
+    else if (view === 'ages') drawAges(list);
+    else drawFiles(list);
   }
-  async function load(p){
-    try { items = await invoke('tool_sizemap_children', {job:scanJob, path:p}); cur = p; draw(); $w('#zList').scrollTop = 0; }
-    catch (e){ err(e); }
+  async function toggle(path){
+    if (open.has(path)){ open.delete(path); return draw(); }
+    try { await children(path); open.add(path); draw(); } catch (e){ err(e); }
   }
+  async function trashOne(path, size, files, dir){
+    try {
+      await invoke('trash_items', {paths:[path]});
+      recordTrash([path]);
+      sum = await invoke('tool_sizemap_forget', {job:scanJob, path, size, files, dir});
+      top = top.filter(t => t.path !== path && !(dir && isInside(t.path, path)));
+      // Totals of every folder above it changed: read the open ones again from the scan.
+      const again = [root, ...open].filter(p => !(samePath(p, path) || isInside(p, path)));
+      kids.clear(); maps.clear(); open.forEach(p => { if (!again.includes(p)) open.delete(p); });
+      if (samePath(mapAt, path) || isInside(mapAt, path)) mapAt = parentOf(path);
+      await Promise.all(again.map(p => children(p).catch(() => {})));
+      toast(`Moved “${baseName(path)}” to the Recycle Bin`); draw(); S.cache.clear();
+    } catch (e){ err(e); }
+  }
+  const menuFor = (ev, path, dir, size, files) => {
+    ev.preventDefault();
+    showMenu(ev.clientX, ev.clientY, [
+      {label:'Show in Files', icon:'open', run:() => { closeModal(); dir ? go(path) : go(parentOf(path), {select:path}); }},
+      ...(dir ? [{label:'Show in the map', icon:'treemap', run:() => { mapAt = path; setView('map'); }}] : []),
+      {label:'Copy path', icon:'link', run:() => copyText(path, 'Path copied')}, '-',
+      ...(samePath(path, root) ? [] : [{label:'Move to the Recycle Bin', icon:'trash', danger:true, run:() => trashOne(path, size, files, dir)}])]);
+  };
+  w.addEventListener('contextmenu', ev => {
+    const m = ev.target.closest('[data-zmap]'); if (m) return menuFor(ev, m.dataset.zmap, true, +m.dataset.size, +m.dataset.files);
+    const r = ev.target.closest('.zrow[data-path]'); if (r) return menuFor(ev, r.dataset.path, !!r.dataset.dir, +r.dataset.size, +r.dataset.files);
+  });
   w.addEventListener('click', async ev => {
-    const g = ev.target.closest('[data-zgo]'); if (g) return load(g.dataset.zgo);
-    const r = ev.target.closest('.zrow'); if (!r) return;
+    const g = ev.target.closest('[data-zgo]'); if (g) return showMap(g.dataset.zgo);
+    const m = ev.target.closest('[data-zmap]'); if (m) return showMap(m.dataset.zmap);
+    const fb = ev.target.closest('[data-zfiles]'); if (fb){ try { await children(fb.dataset.zfiles); open.add(fb.dataset.zfiles); chain(fb.dataset.zfiles).filter(p => isInside(p, root)).forEach(p => open.add(p)); await Promise.all([...open].map(p => children(p).catch(() => {}))); setView('tree'); } catch (e){ err(e); } return; }
+    const so = ev.target.closest('[data-zsort]'); if (so){ sortBy = so.dataset.zsort; return draw(); }
+    const ex = ev.target.closest('[data-zext]'); if (ex){ onlyExt = ex.dataset.zext; return setView('files'); }
+    if (ev.target.closest('[data-zextoff]')){ onlyExt = null; return setView('files'); }
+    const r = ev.target.closest('.zrow[data-path]'); if (!r) return;
     const path = r.dataset.path, dir = !!r.dataset.dir;
     if (ev.target.closest('[data-zopen]')){ closeModal(); return dir ? go(path) : go(parentOf(path), {select:path}); }
-    if (ev.target.closest('[data-zdel]')){
-      try {
-        await invoke('trash_items', {paths:[path]});
-        recordTrash([path]);
-        sum = await invoke('tool_sizemap_forget', {job:scanJob, path, size:+r.dataset.size, files:+r.dataset.files, dir});
-        items = items.filter(x => x.path !== path); top = top.filter(t => t.path !== path && !(dir && isInside(t.path, path)));
-        toast(`Moved “${baseName(path)}” to the Recycle Bin`); draw(); S.cache.clear();
-      } catch (e){ err(e); }
-      return;
-    }
-    if (dir && view === 'folders') load(path);
+    if (ev.target.closest('[data-zdel]')) return trashOne(path, +r.dataset.size, +r.dataset.files, dir);
+    if (dir && view === 'tree' && !r.classList.contains('zroot')) toggle(path);
   });
   $w('#zPath').addEventListener('keydown', ev => { if (ev.key === 'Enter') $w('#zGo').click(); });
   $w('#zStop').onclick = cancelJob;
@@ -3157,9 +3330,11 @@ function openSizemap(ctx = {}){
     $w('#zGo').disabled = true; $w('#zStop').hidden = false; $w('#zRes').hidden = true;
     try {
       sum = await runJob('tool_sizemap_scan', {path:p, job}, $w('#zProg'), $w('#zState'), pr => `Scanning… ${pr.done.toLocaleString()} files · ${pr.label}`);
-      scanJob = job; root = p; top = await invoke('tool_sizemap_top', {job});
+      scanJob = job; root = p; mapAt = p; kids.clear(); open.clear(); maps.clear(); onlyExt = null;
+      [top, stats] = await Promise.all([invoke('tool_sizemap_top', {job}), invoke('tool_sizemap_stats', {job})]);
+      await children(p);
       $w('#zState').textContent = sum.partial ? 'Stopped. The numbers cover what was scanned so far.' : '';
-      $w('#zRes').hidden = false; setView(view); await load(p);
+      $w('#zRes').hidden = false; setView(view);
     } catch (e){ $w('#zState').textContent = ''; err(e); }
     finally { $w('#zGo').disabled = false; $w('#zStop').hidden = true; $w('#zGo').textContent = 'Scan again'; }
   };

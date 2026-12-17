@@ -12,6 +12,11 @@ use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 const TOP_FILES: usize = 500;
+const TOP_TYPES: usize = 300;
+/// Age groups by last change, newest first: under 1 month, 1-6 months, 6-12 months, 1-3 years, over 3 years.
+const AGE_DAYS: [f64; 4] = [30.0, 182.0, 365.0, 1095.0];
+/// The map leaves out folders smaller than this part of the folder it shows, so the answer stays small.
+const MAP_MIN_PART: u64 = 3000;
 
 #[derive(Default, Debug)]
 struct Dir {
@@ -36,8 +41,41 @@ pub struct Scan {
     root: PathBuf,
     tree: Dir,
     top: Vec<TopFile>,
+    types: HashMap<String, (u64, u64)>,
+    ages: [(u64, u64); 5],
     errors: u64,
     partial: bool,
+}
+
+/// Size and count per file type (extension, lower case; "" for none) and per age group.
+// shortcut: these are counted at scan time, so files moved to the Recycle Bin from the window still count here until a rescan.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stats {
+    pub types: Vec<TypeStat>,
+    pub other_types: TypeStat,
+    pub ages: Vec<TypeStat>,
+}
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TypeStat {
+    pub ext: String,
+    pub size: u64,
+    pub files: u64,
+}
+
+/// One folder of the map with the folders inside it, a few levels deep. `own` is the size of the files directly in it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapNode {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub files: u64,
+    pub own: u64,
+    pub own_files: u64,
+    pub children: Vec<MapNode>,
 }
 
 #[derive(Serialize)]
@@ -97,6 +135,9 @@ struct Walk<'a> {
     files: u64,
     errors: u64,
     top: BinaryHeap<Reverse<TopFile>>,
+    types: HashMap<String, (u64, u64)>,
+    ages: [(u64, u64); 5],
+    now: f64,
 }
 
 impl Walk<'_> {
@@ -140,6 +181,14 @@ impl Walk<'_> {
                 d.files += 1;
                 d.modified = d.modified.max(m);
                 self.files += 1;
+                let ext = Path::new(&child_name).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+                let t = self.types.entry(ext).or_default();
+                t.0 += size;
+                t.1 += 1;
+                let days = (self.now - m) / 86_400_000.0;
+                let a = &mut self.ages[AGE_DAYS.iter().position(|&d| m > 0.0 && days < d).unwrap_or(4)];
+                a.0 += size;
+                a.1 += 1;
                 let tf = TopFile { size, path: e.path().to_string_lossy().into_owned(), name: child_name, modified: m as u64 };
                 if self.top.len() < TOP_FILES {
                     self.top.push(Reverse(tf));
@@ -160,13 +209,14 @@ pub fn scan(path: &str, cancel: &AtomicBool, rep: &mut Reporter) -> Result<Scan,
     if !root.is_dir() {
         return Err("Pick a folder or a drive to scan.".into());
     }
-    let mut w = Walk { cancel, rep, files: 0, errors: 0, top: BinaryHeap::new() };
+    let now = millis(Ok(std::time::SystemTime::now()));
+    let mut w = Walk { cancel, rep, files: 0, errors: 0, top: BinaryHeap::new(), types: HashMap::new(), ages: Default::default(), now };
     let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
     let tree = w.dir(&root, name);
     let partial = cancelled(cancel);
     let mut top: Vec<TopFile> = w.top.into_iter().map(|Reverse(t)| t).collect();
     top.sort_by(|a, b| b.size.cmp(&a.size));
-    Ok(Scan { root, tree, top, errors: w.errors, partial })
+    Ok(Scan { root, tree, top, types: w.types, ages: w.ages, errors: w.errors, partial })
 }
 
 impl Scan {
@@ -228,6 +278,36 @@ impl Scan {
         self.top.clone()
     }
 
+    pub fn stats(&self) -> Stats {
+        let mut types: Vec<TypeStat> = self.types.iter().map(|(e, &(size, files))| TypeStat { ext: e.clone(), size, files }).collect();
+        types.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.ext.cmp(&b.ext)));
+        let mut other_types = TypeStat::default();
+        for t in types.drain(TOP_TYPES.min(types.len())..) {
+            other_types.size += t.size;
+            other_types.files += t.files;
+        }
+        let ages = self.ages.iter().map(|&(size, files)| TypeStat { ext: String::new(), size, files }).collect();
+        Stats { types, other_types, ages }
+    }
+
+    /// The folder `path` and the folders inside it, `depth` levels down, for drawing the map.
+    pub fn map(&self, path: &str, depth: u32) -> Result<MapNode, String> {
+        let p = PathBuf::from(path);
+        let node = self.node(&p)?;
+        let min = node.size / MAP_MIN_PART;
+        fn walk(d: &Dir, path: PathBuf, depth: u32, min: u64) -> MapNode {
+            let own = d.size - d.children.iter().map(|c| c.size).sum::<u64>();
+            let own_files = d.files - d.children.iter().map(|c| c.files).sum::<u64>();
+            let children = if depth == 0 {
+                Vec::new()
+            } else {
+                d.children.iter().filter(|c| c.size > 0 && c.size >= min).map(|c| walk(c, path.join(&c.name), depth - 1, min)).collect()
+            };
+            MapNode { name: d.name.clone(), path: path.to_string_lossy().into_owned(), size: d.size, files: d.files, own, own_files, children }
+        }
+        Ok(walk(node, p, depth.min(6), min))
+    }
+
     /// Takes a deleted file or folder out of the totals, so the map stays right without a rescan.
     pub fn forget(&mut self, path: &str, size: u64, files: u64, was_dir: bool) {
         let p = PathBuf::from(path);
@@ -281,6 +361,13 @@ mod tests {
         assert_eq!(kids.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), vec!["a", "b", "top.txt"]);
         assert_eq!(kids[0].size, 5100);
         assert_eq!(s.top()[0].name, "big.bin");
+        let st = s.stats();
+        assert_eq!(st.types.iter().map(|t| (t.ext.as_str(), t.size, t.files)).collect::<Vec<_>>(), vec![("bin", 7000, 2), ("txt", 110, 2)]);
+        assert_eq!(st.ages[0].files, 4, "all just written");
+        let m = s.map(root.to_str().unwrap(), 2).unwrap();
+        assert_eq!((m.size, m.own, m.own_files), (7110, 10, 1));
+        assert_eq!(m.children.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["a", "b"]);
+        assert_eq!((m.children[0].own, m.children[0].children[0].name.as_str()), (100, "deep"));
         let deep = root.join("a").join("deep");
         s.forget(deep.to_str().unwrap(), 5000, 1, true);
         assert_eq!(s.summary().size, 2110);

@@ -276,7 +276,12 @@ The wrench button in the toolbar, the command palette (Ctrl+K or Ctrl+Shift+P) a
 
 - **Check hash** — SHA-256, SHA-1, MD5 and SHA-512 of a file, match against a pasted hash, compare two files,
   and see who signed an .exe or .msi
-- **Folder size map** — what takes up space in a folder or drive, plus the largest files anywhere in it
+- **Folder size map** — what takes up space in a folder or drive, like TreeSize. **Tree**: folders unfold in
+  place with their share of the folder above, size, files and last change (click a column to sort). **Map**: boxes
+  sized by what they hold, a color per level; click a folder to go into it. **File types**: a bar of the biggest
+  types and a table (click a type for its largest files). **Age**: how much was last changed under a month, 1–6
+  months, 6–12 months, 1–3 years or over 3 years ago. **Largest files**: the 500 biggest, by age or type.
+  Right-click anything to show it in Files, see it in the map, copy its path or move it to the Recycle Bin.
 - **Convert images** — PNG, JPG, WebP, BMP, GIF, ICO and TIFF, with resizing, one or many at a time
 - **Who is using this file?** — the programs that keep a file open, and a safe way to end them
 - **Rename many** — find/replace, numbering, dates and case for many items at once, with a preview

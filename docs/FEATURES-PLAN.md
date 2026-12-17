@@ -407,3 +407,11 @@ Log:
   - Tested: a window test makes a tag from the right-click menu on a file, renames it, finds it after a restart and
     deletes it (the item loses it, the built-in tags stay). Looked at all 15 tool icons side by side.
   - Not tested: more than nine tags in the sidebar, dragging files onto a tag you made.
+- 2026-12-17: Folder size map like TreeSize: Tree (unfolds in place, sortable columns), Map (squarified treemap,
+  4 levels, a color per level, files directly in a folder as a striped box), File types (stacked bar + table, click
+  for that type's largest files), Age (5 groups), Largest files (age and type filters), right-click menus.
+  `sizemap.rs` counts types and ages during the scan and gives the map nested (`tool_sizemap_stats`, `tool_sizemap_map`).
+  - Tested: Rust test for types, ages and the map; a window test goes through all five views; screenshots of each
+    view on F:\Projekter\Files (2.7 GB, 8,258 files).
+  - Not tested: a whole drive like C: (866k files: memory and how long the map takes to draw), dark mode, deleting
+    from the map. Types and Age keep the numbers from the scan after something is deleted, until Scan again.

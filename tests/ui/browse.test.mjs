@@ -138,6 +138,32 @@ test('your own tags: make one, use it, rename it, keep it after a restart, delet
   assert.ok((await app.ev(side)).includes('Urgent'), 'the built-in tags are still there');
 });
 
+test('the folder size map shows a tree, a map, file types, age and the largest files', async () => {
+  const txt = () => document.querySelector('#zRes').innerText;
+  // Big enough for a box of its own: a folder of a few bytes next to 5 KB is thinner than a pixel.
+  fs.writeFileSync(path.join(app.dir, 'sub', 'deep', 'big.bin'), Buffer.alloc(20000));
+  await app.click('#bTools');
+  await app.click('.ctx .mi', {text:'Folder size map'});
+  await app.click('#zGo');
+  await app.until(() => !document.querySelector('#zRes').hidden && document.querySelectorAll('#zList .zrow').length > 3, 'the tree');
+  assert.match(await app.ev(txt), /sub[\s\S]*big\.txt/, 'biggest first: sub (20 KB) before big.txt (5 KB)');
+  await app.click('#zList .zrow.dir', {text:'sub'});
+  await app.until(() => /deep/.test(document.querySelector('#zList').innerText), 'sub unfolded in place');
+  await app.click('[data-v="map"]');
+  await app.until(() => [...document.querySelectorAll('#zMap [data-zmap]')].some(e => e.dataset.zmap.endsWith('\\sub')), 'a box for sub in the map');
+  assert.ok(await app.ev(() => document.querySelectorAll('#zMap .zfilesbox').length >= 1), 'a box for the files directly in the folder');
+  await app.click('#zMap [data-zmap$="\\sub"] .zl');
+  await app.until(() => /sub/.test([...document.querySelectorAll('#zCrumbs button')].pop()?.innerText), 'the map went into sub');
+  await app.click('[data-v="types"]');
+  await app.until(() => /\.txt/.test(document.querySelector('#zList').innerText) && /No extension|\.env/.test(document.querySelector('#zList').innerText), 'file types');
+  await app.click('[data-v="ages"]');
+  await app.until(() => /Under 1 month/.test(document.querySelector('#zList').innerText), 'age groups');
+  await app.click('[data-v="types"]');
+  await app.click('[data-zext="txt"]');
+  await app.until(() => document.querySelector('#zList').classList.contains('zfiles') && /big\.txt/.test(document.querySelector('#zList').innerText), 'the largest .txt files');
+  assert.doesNotMatch(await app.ev(() => document.querySelector('#zList').innerText), /\.env/, 'only .txt files');
+});
+
 test('Files that only exist in the cloud aren’t opened until you ask', async () => {
   // Windows marks them "offline"; the mark is all Files has to go by.
   execFileSync('attrib', ['+O', path.join(app.dir, 'cat.txt')]);

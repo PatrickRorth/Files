@@ -412,8 +412,15 @@ FunctionEnd
     ${If} $R4 == "Admin"
       ${GetParameters} $R4
       ClearErrors
-      ExecShell "runas" "$EXEPATH" "$R4"
+      ExecShellWait "runas" "$EXEPATH" "$R4"
       ${IfNot} ${Errors}
+        ; The copy with the rights did the work; its result is whether this version is now installed for everyone.
+        ReadRegStr $R4 HKLM "${UNINSTKEY}" "DisplayVersion"
+        ${If} $R4 == "${VERSION}"
+          SetErrorLevel 0
+        ${Else}
+          SetErrorLevel 2
+        ${EndIf}
         Quit
       ${EndIf}
     ${EndIf}
@@ -765,6 +772,41 @@ Function un.onInit
   ${IfNot} ${Errors}
     StrCpy $DeleteAppDataCheckboxState 1
   ${EndIf}
+
+  ; Files: MULTIUSER_INSTALLMODE_DEFAULT_CURRENTUSER makes MultiUser assume "only for me", which left a Files installed
+  ; for everyone in the list of apps. When this is that Files, it is removed for everyone, which needs an
+  ; administrator: one in a normal window is asked by Windows (UAC), silent it stops with exit code 2.
+  !if "${INSTALLMODE}" == "both"
+    ReadRegStr $R0 HKLM "${UNINSTKEY}" "InstallLocation"
+    ${If} $R0 == "$\"$INSTDIR$\""
+      ${If} $MultiUser.Privileges == "Admin"
+      ${OrIf} $MultiUser.Privileges == "Power"
+        Call un.MultiUser.InstallMode.AllUsers
+      ${Else}
+        ${IfNot} ${Silent}
+          UserInfo::GetOriginalAccountType
+          Pop $R1
+          ${If} $R1 == "Admin"
+            StrCpy $R2 ""
+            ${IfThen} $PassiveMode = 1 ${|} StrCpy $R2 "$R2 /P" ${|}
+            ${IfThen} $UpdateMode = 1 ${|} StrCpy $R2 "$R2 /UPDATE" ${|}
+            ${IfThen} $DeleteAppDataCheckboxState = 1 ${|} StrCpy $R2 "$R2 /DELETEAPPDATA" ${|}
+            ClearErrors
+            ExecShell "runas" "$INSTDIR\uninstall.exe" "$R2"
+            ${IfNot} ${Errors}
+              SetErrorLevel 0
+              Quit
+            ${EndIf}
+          ${EndIf}
+          MessageBox MB_ICONSTOP "Files is installed for everyone on this PC, so it is uninstalled by an administrator."
+        ${Else}
+          !insertmacro WriteErrorToConsole "Files is installed for everyone on this PC, so it is uninstalled by an administrator.$\n"
+        ${EndIf}
+        SetErrorLevel 2
+        Quit
+      ${EndIf}
+    ${EndIf}
+  !endif
 FunctionEnd
 
 {{#if deep_link_protocols}}

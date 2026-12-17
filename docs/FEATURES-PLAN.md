@@ -391,5 +391,10 @@ Log:
   PowerShell refuse to start it): for everyone it needs an administrator; in a window, an administrator is asked by
   Windows (UAC), silent it stops with exit code 2. Tested (not as administrator): that exact command gives exit 2 and
   installs nothing, from PowerShell and cmd; AllUsers="3" gives exit 2; AllUsers="1" with D= and Settings= paths with
-  spaces installed into that folder with the right files.ini, and uninstalled silently. Not tested: as an administrator
-  (AllUsers="2", the UAC prompt, an in-app update of a Files installed for everyone), SCCM.
+  spaces installed into that folder with the right files.ini, and uninstalled silently.
+  - Uninstalling a Files installed for everyone left it in the list of apps (HKLM): MULTIUSER_INSTALLMODE_DEFAULT_CURRENTUSER
+    made the uninstaller remove the per-user entry. It now removes the one for everyone, asking for rights like the
+    installer. Tested with an administrator: AllUsers="2" from a normal window (UAC, exit 0), uninstall from a normal
+    window like Settings > Apps (UAC, files and entry gone); the exact command above silent as administrator (exit 0,
+    files.ini with Settings and Updates=0), then a silent uninstall (files and entry gone).
+  - Not tested: an in-app update of a Files installed for everyone, SCCM as SYSTEM.

@@ -230,7 +230,7 @@ fn spawn(id: &str, app: Option<tauri::AppHandle>) -> Res<Proc> {
     si.hStdOutput = out_w;
     let (u, d, app_w) = (crate::wide(&user), crate::wide(&domain), crate::wide(&exe));
     let mut p = crate::wide(&password);
-    password.clear();
+    zeroize::Zeroize::zeroize(&mut password);
     let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     let ok = unsafe {
         CreateProcessWithLogonW(
@@ -248,7 +248,7 @@ fn spawn(id: &str, app: Option<tauri::AppHandle>) -> Res<Proc> {
         )
     } != 0;
     let e = std::io::Error::last_os_error();
-    p.iter_mut().for_each(|c| *c = 0);
+    zeroize::Zeroize::zeroize(&mut p);
     unsafe {
         CloseHandle(in_r);
         CloseHandle(out_w);

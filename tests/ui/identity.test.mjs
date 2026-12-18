@@ -9,13 +9,14 @@ import { after, test } from 'node:test';
 import { App } from './app.mjs';
 
 let app, id;
+const TREE = {'a.txt':'hello needle', sub:{'b.txt':'needle again'}};
 after(async () => {
   if (app && id) await app.ev(i => window.__TAURI__.core.invoke('identity_remove', {id:i}), id).catch(() => {});
   await app?.stop();
 });
 
 test('tools run as a saved identity', async () => {
-  app = await App.start({'a.txt':'hello needle', sub:{'b.txt':'needle again'}});
+  app ??= await App.start(TREE);
   id = (await app.ev(() => window.__TAURI__.core.invoke('identity_save', {id:null, name:'Test helper', domain:'', user:'files-test-nobody', password:'x', color:'blue'}))).id;
   const as = (cmd, args) => app.ev((i, c, a) => window.__TAURI__.core.invoke('tool_as', {identity:i, cmd:c, args:a}), id, cmd, args);
 
@@ -48,4 +49,36 @@ test('tools run as a saved identity', async () => {
   const list = await app.ev((i, p) => window.__TAURI__.core.invoke('list_dir', {path:p, identity:i}), id, app.dir);
   assert.deepEqual(list.map(e => e.name).sort(), ['a.txt', 'sub']);
   app.check();
+});
+
+test('in a tab with a saved identity, the Tools menu and name search go through its helper', async () => {
+  app ??= await App.start(TREE);
+  await app.click('#bIdent');
+  await app.click('.ctx .mi, .ctx button', {text:'Add identity'});
+  await app.until(() => document.activeElement.id === 'idName', 'the identity form');
+  await app.type('UI helper');
+  await app.click('#idUser'); await app.type('files-test-ui');
+  await app.click('#idPass'); await app.type('x');
+  await app.click('#idSave');
+  await app.message('This tab now uses UI helper');
+  const uiId = await app.ev(() => window.__TAURI__.core.invoke('identity_list').then(l => l.list.find(x => x.name === 'UI helper').id));
+  try {
+    await app.select('a.txt');
+    await app.click('#bTools');
+    await app.click('.ctx .mi, .ctx button', {text:'Check hash'});
+    await app.dialog('Check hash');
+    await app.click('#hGo');
+    await app.until(() => /[0-9a-f]{64}/.test(document.querySelector('#hOut').innerText), 'the hashes');
+    // app.mjs notes every `tool_as` (and lets it through).
+    const viaHelper = cmd => app.asked.filter(a => a.cmd === 'tool_as' && a.args.cmd === cmd && a.args.identity === uiId).length;
+    assert.equal(viaHelper('tool_hash'), 1);
+    await app.click('#toolClose');
+    await app.noDialog();
+    await app.search('a.txt');
+    await app.see('a.txt');
+    assert.ok(viaHelper('name_search') >= 1, 'name search went through the helper');
+    app.check();
+  } finally {
+    await app.ev(i => window.__TAURI__.core.invoke('identity_remove', {id:i}), uiId).catch(() => {});
+  }
 });

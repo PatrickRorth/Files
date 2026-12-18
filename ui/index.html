@@ -1278,7 +1278,7 @@ function rdpRect(){
   const r = main.getBoundingClientRect(), d = window.devicePixelRatio || 1;
   return {x:Math.round(r.left * d), y:Math.round(r.top * d), w:Math.max(1, Math.round(r.width * d)), h:Math.max(1, Math.round(r.height * d))};
 }
-const rdpCovered = () => !$('#modal').hidden || !pal.hidden || !!document.querySelector('.ctx') || document.hidden;
+const rdpCovered = () => ['#modal', '#admin', '#qconf', '#ql'].some(s => !$(s).hidden) || !pal.hidden || !!document.querySelector('.ctx') || document.hidden;
 // Puts each open remote screen where it belongs: over the list in its own tab, hidden everywhere else.
 function rdpSync(){
   if (!RDPS.size) return;

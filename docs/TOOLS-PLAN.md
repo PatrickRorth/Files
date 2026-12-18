@@ -46,8 +46,8 @@ Total: roughly 25–30 hours.
 - **Code layout:** Rust tools go in `src/tools/` (one file per tool: `hash.rs`, `sizemap.rs`, `image.rs`,
   `locks.rs`, `rename.rs`, `dupes.rs`, `compare.rs`, `acl.rs`), registered in `main.rs`. UI code goes in a
   `/* ---------- Tools ---------- */` section of `ui/index.html`.
-- **Saved identities:** tools run as your own Windows account in the first version. In a tab that uses a saved
-  identity, tools show "isn't available in a tab that uses a saved identity" (same as Terminal today).
+- **Saved identities:** in a tab that uses a saved identity, tools run in that identity's helper process (started
+  like `runas /netonly`, see `src/broker.rs`), through the `tool_as` command.
 - **Testing:** Rust unit tests for the logic (`cargo test`), plus a browser check of the UI against the fake
   backend in the scratchpad (`shim.js`), plus a release build.
 

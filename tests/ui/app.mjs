@@ -72,7 +72,7 @@ const OPENERS = ['open_path', 'open_copy', 'open_with', 'open_terminal', 'open_i
  *  {pass:true}: the app answers, unless the test set an answer. */
 const STUBS = {update_check:{err:'No internet during tests.'}, update_install:{ok:null}, install_info:{pass:true},
   // Administrator: never for real in a test (Windows' prompt). admin_info answers for real; it only reads.
-  admin_info:{pass:true}, admin_files:{ok:null}, versions_admin:{err:'CANCELLED: test'}, open_terminal_admin:{ok:true}, queue_admin:{ok:1},
+  admin_info:{pass:true}, tool_as:{pass:true}, admin_files:{ok:null}, versions_admin:{err:'CANCELLED: test'}, open_terminal_admin:{ok:true}, queue_admin:{ok:1},
   // A remote desktop would put a real window on the screen. The saved list is real, in FILES_TEST_RDP_FILE.
   rdp_open:{ok:null}, rdp_place:{ok:null}, rdp_close:{ok:null}, rdp_focus:{ok:null}, rdp_disconnect:{ok:null}};
 const MODS = {Alt:1, Ctrl:2, Shift:8};

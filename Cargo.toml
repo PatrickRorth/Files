@@ -1,6 +1,6 @@
 [package]
 name = "files"
-version = "0.2.9"
+version = "0.3.0"
 description = "Files, a file explorer for Windows"
 edition = "2021"
 

@@ -1056,6 +1056,99 @@ pub fn exec_op(op: &str, a: &Value) -> Res<Value> {
     }
 }
 
+// Tool jobs and size map scans inside an identity helper (the window keeps its own as Tauri state).
+static TOOL_JOBS: std::sync::LazyLock<tools::jobs::Jobs> = std::sync::LazyLock::new(Default::default);
+static TOOL_SCANS: std::sync::LazyLock<tools::sizemap::Scans> = std::sync::LazyLock::new(Default::default);
+
+pub fn cancel_tool(job: u64) {
+    TOOL_JOBS.cancel(job);
+}
+
+/// The tools, run by an identity helper for a tab with a saved identity (see broker.rs and `tool_as`).
+/// `a` holds the arguments as the window sends them; events go to `emit`.
+pub fn exec_tool(op: &str, a: &Value, emit: &tools::jobs::Emit) -> Res<Value> {
+    use tools::jobs::Reporter;
+    fn arg<T: serde::de::DeserializeOwned>(a: &Value, k: &str) -> Res<T> {
+        serde_json::from_value(a.get(k).cloned().unwrap_or(Value::Null)).map_err(|e| format!("Bad {k}: {e}"))
+    }
+    let s = |k: &str| arg::<String>(a, k);
+    let job = a.get("job").and_then(Value::as_u64).unwrap_or(0);
+    let run = |f: &dyn Fn(&std::sync::atomic::AtomicBool, &mut Reporter) -> Res<Value>| {
+        let flag = TOOL_JOBS.start(job);
+        let r = f(&flag, &mut Reporter::to(Some(emit.clone()), job));
+        TOOL_JOBS.finish(job);
+        r
+    };
+    let scan = || TOOL_SCANS.get(job);
+    match op {
+        "tool_hash" => run(&|f, r| to_json(tools::hash::hash_file(&s("path")?, &arg::<Vec<String>>(a, "algos")?, f, r))),
+        "tool_signature" => to_json(tools::hash::signature(&s("path")?)),
+        "tool_sizemap_scan" => run(&|f, r| {
+            let scan = tools::sizemap::scan(&s("path")?, f, r)?;
+            let sum = scan.summary();
+            TOOL_SCANS.put(job, scan);
+            to_json(Ok(sum))
+        }),
+        "tool_sizemap_children" => to_json(scan()?.lock().unwrap_or_else(|e| e.into_inner()).children(&s("path")?)),
+        "tool_sizemap_top" => to_json(Ok(scan()?.lock().unwrap_or_else(|e| e.into_inner()).top())),
+        "tool_sizemap_stats" => to_json(Ok(scan()?.lock().unwrap_or_else(|e| e.into_inner()).stats())),
+        "tool_sizemap_map" => to_json(scan()?.lock().unwrap_or_else(|e| e.into_inner()).map(&s("path")?, arg(a, "depth")?)),
+        "tool_sizemap_forget" => {
+            let scan = scan()?;
+            let mut sc = scan.lock().unwrap_or_else(|e| e.into_inner());
+            sc.forget(&s("path")?, arg(a, "size")?, arg(a, "files")?, arg(a, "dir")?);
+            to_json(Ok(sc.summary()))
+        }
+        "tool_sizemap_close" => {
+            TOOL_SCANS.drop_scan(job);
+            Ok(Value::Null)
+        }
+        "tool_image_convert" => run(&|f, r| to_json(Ok(tools::image::convert_all(&arg::<Vec<String>>(a, "files")?, &arg(a, "options")?, f, r)))),
+        "tool_who_locks" => to_json(tools::locks::who_locks(&s("path")?)),
+        "tool_end_process" => to_json(tools::locks::end_process(arg(a, "pid")?, &s("started")?)),
+        "tool_rename_many" => to_json(tools::rename::rename_many(&arg::<Vec<tools::rename::Pair>>(a, "pairs")?)),
+        "tool_dupes_scan" => run(&|f, r| to_json(tools::dupes::find(&s("path")?, arg(a, "minSize")?, arg(a, "includeCloud")?, f, r))),
+        "tool_longpaths" => run(&|f, r| to_json(tools::longpaths::scan(&s("path")?, &s("dest")?, f, r))),
+        "tool_compare" => run(&|f, r| to_json(tools::compare::compare(&s("left")?, &s("right")?, arg(a, "recursive")?, arg(a, "byContent")?, f, r))),
+        "tool_compare_copy" => to_json(tools::compare::copy_steps(&arg::<Vec<tools::compare::CopyStep>>(a, "steps")?)),
+        "tool_acl" => to_json(tools::acl::read(&s("path")?)),
+        "tool_robocopy" => run(&|f, r| to_json(tools::robocopy::run(&arg(a, "options")?, f, r))),
+        "robojobs_run" => run(&|f, r| to_json(tools::robojobs::run(&s("id")?, "list", f, r))),
+        "attrs_info" => to_json(Ok(tools::attrs::info(&arg::<Vec<String>>(a, "paths")?))),
+        "attrs_apply" => to_json(Ok(tools::attrs::apply(&arg::<Vec<tools::attrs::Change>>(a, "changes")?))),
+        "grep_search" => run(&|f, r| {
+            let hits = |h: Vec<tools::grep::Hit>| emit("grep-hits", json!({"job": job, "hits": h}));
+            to_json(tools::grep::search(&arg(a, "options")?, f, &mut |n, folder| r.report(n, 0, folder), &mut |h| hits(h)))
+        }),
+        "name_search" => run(&|f, r| {
+            let (root, query) = (s("root")?, s("query")?);
+            let o = tools::names::Options { root: &root, query: &query, show_hidden: arg(a, "showHidden")?, max: 5000, time: None };
+            to_json(Ok(tools::names::search(&o, f, &mut |n, folder| r.report(n, 0, folder), &mut |h| emit("name-hits", json!({"job": job, "hits": h})))))
+        }),
+        "git_status" => to_json(Ok(gitstat::status(&s("path")?))),
+        "git_info" => to_json(gitops::info(&s("path")?)),
+        "git_diff" => to_json(gitops::diff(&s("root")?, &s("path")?, arg(a, "staged")?)),
+        "git_stage" => to_json(gitops::stage(&s("root")?, &arg::<Vec<String>>(a, "paths")?, arg(a, "on")?)),
+        "git_discard" => to_json(gitops::discard(&s("root")?, &arg::<Vec<String>>(a, "paths")?)),
+        "git_commit" => to_json(gitops::commit(&s("root")?, &s("message")?, arg(a, "all")?)),
+        "git_sync" => to_json(gitops::sync(&s("root")?, &s("action")?)),
+        "git_switch" => to_json(gitops::switch(&s("root")?, &s("branch")?, arg(a, "create")?)),
+        "git_init" => to_json(gitops::init(&s("path")?)),
+        "git_set_identity" => to_json(gitops::set_identity(&s("root")?, &s("name")?, &s("email")?)),
+        "versions_list" => to_json(Ok(versions::list(&s("path")?))),
+        "versions_origin" => to_json(Ok(versions::origin(&s("path")?))),
+        "versions_compare" => to_json(Ok(versions::compare(&s("current")?, &s("version")?))),
+        _ => Err(format!("Unknown operation {op}.")),
+    }
+}
+
+/// Runs tool command `cmd` in the helper of saved identity `identity`, so it reaches the network as that identity.
+#[tauri::command]
+async fn tool_as(b: tauri::State<'_, Brokers>, identity: String, cmd: String, args: Value) -> Res<Value> {
+    let b = b.inner().clone();
+    blocking(move || b.call(&identity, &cmd, args)).await
+}
+
 /// Runs `op` in this process, or in the helper process of the given saved identity.
 async fn routed<T: serde::de::DeserializeOwned + Send + 'static>(
     b: &Brokers,
@@ -1227,8 +1320,9 @@ fn rdp_close(sessions: tauri::State<'_, rdp::Sessions>, key: String) {
 /* ---------- Tools (docs/TOOLS-PLAN.md) ---------- */
 
 #[tauri::command]
-fn tool_cancel(jobs: tauri::State<'_, tools::jobs::Jobs>, job: u64) {
+fn tool_cancel(jobs: tauri::State<'_, tools::jobs::Jobs>, b: tauri::State<'_, Brokers>, job: u64) {
     jobs.cancel(job);
+    b.cancel(job); // in case it runs as a saved identity
 }
 
 /// Tool 1: hashes of one file. `job` is chosen by the window so it can cancel and follow progress.
@@ -2272,6 +2366,7 @@ fn main() {
         // settings folder the installer was given (Settings=).
         .setup(|app| {
             let conf = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("No main window in tauri.conf.json")?;
+            app.state::<Brokers>().set_app(app.handle().clone());
             // Previews may not read Files's own data, wherever Settings= put it (tauri.conf.json only knows the default place).
             use tauri::Manager;
             let _ = app.asset_protocol_scope().forbid_directory(install::data_dir(), true);
@@ -2335,6 +2430,7 @@ fn main() {
             rdp_disconnect,
             rdp_close,
             tool_cancel,
+            tool_as,
             tool_longpaths,
             tool_hash,
             tool_signature,

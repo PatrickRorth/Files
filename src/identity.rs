@@ -1,8 +1,8 @@
 //! Saved Windows identities (for example DOMAIN\admin for a network share).
 //!
 //! Only the name, domain, user name and color are kept in `identities.json`. The password lives in
-//! Windows Credential Manager under `Files/Identities/<id>` and is read only by the broker process
-//! that acts as that identity (see `broker.rs`), never by the window itself.
+//! Windows Credential Manager under `Files/Identities/<id>`; it is read only to start the helper process that acts as
+//! that identity (see `broker.rs`).
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -31,12 +31,26 @@ impl Identity {
     }
 }
 
+/// User and domain for CreateProcessWithLogonW with LOGON_NETCREDENTIALS_ONLY, which refuses no domain at all
+/// (error 1367) unless the user is written as user@domain. "." stands for "no domain", as `runas` does.
+pub fn netonly_parts(qualified: &str) -> (String, String) {
+    match qualified.split_once('\\') {
+        Some((d, u)) if !d.trim().is_empty() => (u.to_string(), d.to_string()),
+        Some((_, u)) => (u.to_string(), if u.contains('@') { String::new() } else { ".".into() }),
+        None => (qualified.to_string(), if qualified.contains('@') { String::new() } else { ".".into() }),
+    }
+}
+
 pub fn target(id: &str) -> String {
     format!("Files/Identities/{id}")
 }
 
+/// FILES_TEST_IDENTITIES_FILE replaces the file, so tests never touch the real list.
 fn store_path() -> PathBuf {
-    crate::install::data_dir().join("identities.json")
+    match std::env::var("FILES_TEST_IDENTITIES_FILE") {
+        Ok(f) if !f.is_empty() => PathBuf::from(f),
+        _ => crate::install::data_dir().join("identities.json"),
+    }
 }
 
 pub fn list() -> Vec<Identity> {
@@ -213,47 +227,13 @@ pub mod vault {
     }
 }
 
-/// Makes the current thread use `user`'s credentials for network access (local files stay yours),
-/// the way `runas /netonly` does. The password is checked by the server on first use, not here.
-#[cfg(windows)]
-pub fn impersonate_network_only(qualified: &str, password: &str) -> Res<()> {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::Security::{
-        ImpersonateLoggedOnUser, LogonUserW, LOGON32_LOGON_NEW_CREDENTIALS, LOGON32_PROVIDER_WINNT50,
-    };
-    let (domain, user) = match qualified.split_once('\\') {
-        Some((d, u)) => (d.to_string(), u.to_string()),
-        None => (String::new(), qualified.to_string()),
-    };
-    let u = crate::wide(&user);
-    let d = crate::wide(&domain);
-    let mut p = crate::wide(password);
-    let mut token = std::ptr::null_mut();
-    let ok = unsafe {
-        LogonUserW(
-            u.as_ptr(),
-            if domain.is_empty() { std::ptr::null() } else { d.as_ptr() },
-            p.as_ptr(),
-            LOGON32_LOGON_NEW_CREDENTIALS,
-            LOGON32_PROVIDER_WINNT50,
-            &mut token,
-        )
-    } != 0;
-    p.iter_mut().for_each(|c| *c = 0);
-    if !ok {
-        return Err(format!("Windows couldn't sign in as {qualified}: {}", std::io::Error::last_os_error()));
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn netonly_needs_a_domain() {
+        let p = |q: &str| super::netonly_parts(q);
+        assert_eq!(p(r"CORP\admin"), ("admin".into(), "CORP".into()));
+        assert_eq!(p("admin"), ("admin".into(), ".".into()));
+        assert_eq!(p("admin@corp.local"), ("admin@corp.local".into(), String::new()));
     }
-    let ok = unsafe { ImpersonateLoggedOnUser(token) } != 0;
-    let e = std::io::Error::last_os_error();
-    unsafe { CloseHandle(token) };
-    if ok {
-        Ok(())
-    } else {
-        Err(format!("Windows couldn't act as {qualified}: {e}"))
-    }
-}
-
-#[cfg(not(windows))]
-pub fn impersonate_network_only(_: &str, _: &str) -> Res<()> {
-    Err("Saved identities need Windows.".into())
 }

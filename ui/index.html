@@ -917,8 +917,12 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const TAURI = window.__TAURI__;
 // File commands run as the tab's saved identity when it has one (see src/broker.rs).
 const ROUTED = new Set(['list_dir', 'stat_many', 'read_text', 'rename_item', 'create_folder', 'create_file', 'delete_items', 'copy_items', 'move_items', 'folder_size', 'search', 'open_copy']);
+// Tools run in the identity's helper process too (`tool_as`), as the identity of the tab the tool was opened from.
+const TOOL_ROUTED = new Set(['tool_hash', 'tool_signature', 'tool_sizemap_scan', 'tool_sizemap_children', 'tool_sizemap_top', 'tool_sizemap_stats', 'tool_sizemap_map', 'tool_sizemap_forget', 'tool_sizemap_close', 'tool_image_convert', 'tool_who_locks', 'tool_end_process', 'tool_rename_many', 'tool_dupes_scan', 'tool_longpaths', 'tool_compare', 'tool_compare_copy', 'tool_acl', 'tool_robocopy', 'robojobs_run', 'attrs_info', 'attrs_apply', 'grep_search', 'name_search', 'git_status', 'git_info', 'git_diff', 'git_stage', 'git_discard', 'git_commit', 'git_sync', 'git_switch', 'git_init', 'git_set_identity', 'versions_list', 'versions_origin', 'versions_compare']);
+let toolId = null; // identity of the open tool window ('' = your own account); null when none is open
 const invoke = (cmd, args = {}) => {
   if (!TAURI) return Promise.reject('Files has to run as the desktop app to read your files.');
+  if (TOOL_ROUTED.has(cmd)){ const id = toolId !== null ? toolId : curId(); if (id) return TAURI.core.invoke('tool_as', {identity:id, cmd, args}); }
   if (ROUTED.has(cmd) && args.identity === undefined){ const id = curId(); if (id) args = {...args, identity:id}; }
   return TAURI.core.invoke(cmd, args);
 };
@@ -1824,7 +1828,7 @@ async function refresh(opt = {}){
   if (isRdp(loc)){ S.loading = false; render(); return; }
   if (!opt.keep){ S.sel.clear(); S.focus = null; S.anchor = null; S.renaming = null; }
   // Searching names in the open tab shows results along the way. Coming back to a search keeps what it found.
-  const names = TAURI && q && !S.grepOn && isPath(loc) && !isServer(loc) && !curId();
+  const names = TAURI && q && !S.grepOn && isPath(loc) && !isServer(loc);
   if (names && (opt.keep || opt.back) && !opt.again && nameSame(t)) return nameKeep(opt.quiet);
   if (N && (N.t === t || N.t !== otherPane())) nameStop(true);
   if (names){ if (G.job) grepStop(); return nameRun(t, loc, q, opt); }
@@ -3178,7 +3182,7 @@ function modal({title, body, confirm, danger, run}){
   m.onclick = e => { if (e.target === m) closeModal(); };
   $('#mCancel').focus();
 }
-function closeModal(){ const f = toolCleanup; toolCleanup = null; toolDrop = null; if (f) f(); $('#modal').hidden = true; main.focus({preventScroll:true}); }
+function closeModal(){ const f = toolCleanup; toolCleanup = null; toolDrop = null; if (f) f(); toolId = null; $('#modal').hidden = true; main.focus({preventScroll:true}); }
 
 /* ---------- Settings ---------- */
 // Settings: a menu of sections on the left, one section at a time on the right, and a search
@@ -3396,8 +3400,8 @@ const toolJobs = new Map();
 const newJob = () => ++jobSeq;
 if (TAURI && TAURI.event) TAURI.event.listen('tool-progress', ev => { const h = toolJobs.get(ev.payload.job); if (h) h(ev.payload); });
 function openTool(id, ctx = {}){
-  if (curId() && id !== 'notes') return notAsIdent('Tools');
-  const t = TOOLS.find(x => x.id === id); if (t) t.open(ctx);
+  const t = TOOLS.find(x => x.id === id); if (!t) return;
+  const as = curId(); toolId = null; t.open(ctx); toolId = as; // after open: opening may close the window before it
 }
 function toolsMenu(){
   const r = $('#bTools').getBoundingClientRect();
@@ -5146,7 +5150,6 @@ function renderGrepbar(){
 }
 function grepStop(){ if (G.job && G.running) invoke('tool_cancel', {job:G.job}).catch(() => {}); }
 async function grepRun(t, loc, q, my, opt){
-  if (curId()){ S.raw = []; S.error = 'Search inside files isn’t available in a tab that uses a saved identity. Open the folder in a normal tab.'; S.loading = false; render(); return; }
   const job = newJob();
   Object.assign(G, {job, loc, q, scanned:0, folder:'', sum:null, running:true});
   S.raw = []; S.rawSig = null; S.error = null; S.loading = true; S.limit = 1500;

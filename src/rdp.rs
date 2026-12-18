@@ -5,8 +5,8 @@
 //! of the saved identities, or ask every time.
 //!
 //! The remote desktop itself is Windows' own RDP control (mstscax.dll, the engine of Remote Desktop Connection). It runs
-//! in a helper process, `files.exe --rdp-host`, one per open connection, as a child window of the Files window placed
-//! over the tab. So a crash in the control ends only that connection, and passwords are read by the helper, never by
+//! in a helper process, `files.exe --rdp-host`, one per open connection, in a window owned by the Files window and
+//! placed over the tab (a child window would be drawn over by WebView2). So a crash in the control ends only that connection, and passwords are read by the helper, never by
 //! the window. One JSON request per line on the helper's stdin, one event per line on its stdout.
 
 use serde::{Deserialize, Serialize};
@@ -288,7 +288,8 @@ mod host {
     use std::sync::mpsc::{channel, TryRecvError};
     use std::sync::{Arc, Mutex};
     use windows::core::{implement, interface, IUnknown, Interface, BSTR, GUID, HRESULT, PCWSTR};
-    use windows::Win32::Foundation::{HWND, VARIANT_BOOL, VARIANT_FALSE, VARIANT_TRUE};
+    use windows::Win32::Foundation::{HWND, POINT, VARIANT_BOOL, VARIANT_FALSE, VARIANT_TRUE};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::System::Com::{
         CoInitializeEx, IConnectionPointContainer, IDispatch, IDispatch_Impl, IDispatch_Vtbl, ITypeInfo, COINIT_APARTMENTTHREADED, DISPATCH_FLAGS, DISPATCH_METHOD,
         DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, DISPPARAMS, EXCEPINFO,
@@ -299,8 +300,8 @@ mod host {
     use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, DispatchMessageW, GetWindow, MsgWaitForMultipleObjectsEx, PeekMessageW, SetWindowPos, ShowWindow, TranslateMessage,
-        GW_CHILD, HWND_TOP, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE, WS_CHILD,
-        WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        GW_CHILD, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW,
+        WS_POPUP,
     };
 
     /// MsRdpClient10NotSafeForScripting ("redistributable" version 11): the one that takes a password from its container.
@@ -464,18 +465,58 @@ mod host {
 
     struct Rdp {
         win: HWND,
+        owner: HWND,
         ctl: Disp,
         _sink: IDispatch,
         events: Arc<Mutex<Vec<(i32, i32)>>>,
         size: (i32, i32),
         logged_in: bool,
+        /// Where it goes in the Files window (client pixels), and where it went on the screen.
+        at: (i32, i32, i32, i32),
+        shown: (i32, i32),
     }
 
-    fn place(win: HWND, v: &Value) {
-        let g = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
+    /// Screen position of a point in the Files window.
+    fn screen(owner: HWND, x: i32, y: i32) -> (i32, i32) {
+        let mut p = POINT { x, y };
         unsafe {
-            let _ = SetWindowPos(win, Some(HWND_TOP), g("x"), g("y"), g("w").max(1), g("h").max(1), SWP_NOACTIVATE);
-            let _ = ShowWindow(win, if v["visible"].as_bool().unwrap_or(true) { SW_SHOWNA } else { SW_HIDE });
+            let _ = ClientToScreen(owner, &mut p);
+        }
+        (p.x, p.y)
+    }
+
+    // The remote screen is a window of its own, owned by the Files window: always above it (a child window would be
+    // drawn over by WebView2), hidden with it when it's minimized, and moved along with it (see `follow`).
+    fn place(r: &mut Rdp, v: &Value) {
+        let g = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
+        r.at = (g("x"), g("y"), g("w").max(1), g("h").max(1));
+        r.shown = screen(r.owner, r.at.0, r.at.1);
+        unsafe {
+            let _ = SetWindowPos(r.win, None, r.shown.0, r.shown.1, r.at.2, r.at.3, SWP_NOACTIVATE | SWP_NOZORDER);
+            let _ = ShowWindow(r.win, if v["visible"].as_bool().unwrap_or(true) { SW_SHOWNA } else { SW_HIDE });
+        }
+    }
+
+    /// Keeps the remote screen over the tab while the Files window is moved.
+    fn follow(r: &mut Rdp) {
+        let p = screen(r.owner, r.at.0, r.at.1);
+        if p != r.shown {
+            r.shown = p;
+            unsafe {
+                let _ = SetWindowPos(r.win, None, p.0, p.1, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+            }
+        }
+    }
+
+    /// What the remote desktop did, in rdp-log.txt next to Files's settings, to find out why a connection dropped.
+    fn log(s: &str) {
+        let f = crate::install::data_dir().join("rdp-log.txt");
+        if std::fs::metadata(&f).map(|m| m.len() > 256 * 1024).unwrap_or(false) {
+            let _ = std::fs::rename(&f, f.with_extension("old.txt"));
+        }
+        if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(&f) {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let _ = writeln!(o, "{t} {s}");
         }
     }
 
@@ -486,8 +527,10 @@ mod host {
 
     fn start(v: &Value) -> Result<Rdp, String> {
         let c: Connection = serde_json::from_value(v["conn"].clone()).map_err(|e| e.to_string())?;
-        let parent = HWND(v["parent"].as_i64().unwrap_or(0) as isize as *mut core::ffi::c_void);
+        let owner = HWND(v["parent"].as_i64().unwrap_or(0) as isize as *mut core::ffi::c_void);
         let g = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
+        let (sx, sy) = screen(owner, g("x"), g("y"));
+        log(&format!("connect {}:{} as {}", c.host, c.port, c.cred));
         unsafe {
             let atl = LoadLibraryW(windows::core::w!("atl.dll")).map_err(|e| format!("Windows' ActiveX host (atl.dll) is missing: {e}"))?;
             let init: AxInit = std::mem::transmute(GetProcAddress(atl, windows::core::s!("AtlAxWinInit")).ok_or("atl.dll has no AtlAxWinInit")?);
@@ -496,15 +539,15 @@ mod host {
             init();
             let clsid = wide(CLSID);
             let win = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
+                WS_EX_TOOLWINDOW, // not in the taskbar or Alt+Tab: it's part of the Files window
                 windows::core::w!("AtlAxWin"),
                 PCWSTR(clsid.as_ptr()),
-                WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                g("x"),
-                g("y"),
+                WS_POPUP | WS_CLIPCHILDREN,
+                sx,
+                sy,
                 g("w").max(1),
                 g("h").max(1),
-                Some(parent),
+                Some(owner),
                 None,
                 None,
                 None,
@@ -541,15 +584,13 @@ mod host {
             let mut password: Option<String> = None;
             let (mut user, mut domain) = (c.user.clone(), c.domain.clone());
             match c.cred.as_str() {
-                "identity" => match crate::identity::find(&c.identity) {
-                    Some(id) => {
-                        let (_, p) = crate::identity::vault::read(&crate::identity::target(&id.id))?;
-                        user = id.user.clone();
-                        domain = id.domain.clone();
-                        password = Some(p);
-                    }
-                    None => {}
-                },
+                "identity" => {
+                    let id = crate::identity::find(&c.identity).ok_or("The saved identity for this connection is gone. Edit the connection and pick one.")?;
+                    let (_, p) = crate::identity::vault::read(&crate::identity::target(&id.id))?;
+                    user = id.user.clone();
+                    domain = id.domain.clone();
+                    password = Some(p);
+                }
                 "saved" => {
                     let (_, p) = crate::identity::vault::read(&super::target(&c.id)).map_err(|_| "The saved password for this connection is gone. Edit the connection and type it again.".to_string())?;
                     password = Some(p);
@@ -589,10 +630,11 @@ mod host {
             let cp = cpc.FindConnectionPoint(&GUID::from_u128(0x336d5562_efa8_482e_8cb3_c5c0fc7a7db6)).map_err(|e| e.to_string())?;
             cp.Advise(&sink).map_err(|e| format!("Couldn't follow the connection: {e}"))?;
             step("advised");
-            place(win, v);
-            ctl.call("Connect", vec![]).map_err(|e| format!("Couldn't connect: {e}"))?;
+            let mut r = Rdp { win, owner, ctl, _sink: sink, events, size: (dw, dh), logged_in: false, at: (0, 0, 0, 0), shown: (0, 0) };
+            place(&mut r, v);
+            r.ctl.call("Connect", vec![]).map_err(|e| format!("Couldn't connect: {e}"))?;
             say(json!({"ev":"state", "state":"connecting"}));
-            Ok(Rdp { win, ctl, _sink: sink, events, size: (dw, dh), logged_in: false })
+            Ok(r)
         }
     }
 
@@ -610,6 +652,7 @@ mod host {
         fn pump_events(&mut self) -> bool {
             let evs: Vec<(i32, i32)> = std::mem::take(&mut *self.events.lock().unwrap_or_else(|e| e.into_inner()));
             for (id, arg) in evs {
+                log(&format!("event {id} {arg}"));
                 match id {
                     2 => say(json!({"ev":"state", "state":"connected"})),
                     3 => {
@@ -621,6 +664,7 @@ mod host {
                         let text = self.ctl.call("GetErrorDescription", vec![Var::u(arg as u32), Var::u(ext as u32)]).map(|v| v.text()).unwrap_or_default();
                         // 1, 2 and 3: closed from this side or signed out there. Anything else is a problem worth showing.
                         let normal = [1, 2, 3].contains(&arg);
+                        log(&format!("disconnected {arg} ext {ext}: {text}"));
                         say(json!({"ev":"state", "state":"disconnected", "reason":arg, "ext":ext, "text":text, "normal":normal}));
                     }
                     10 => say(json!({"ev":"error", "text":format!("The remote desktop stopped with error {arg}.")})),
@@ -671,6 +715,7 @@ mod host {
             }
             if let Some(r) = rdp.as_mut() {
                 r.pump_events();
+                follow(r);
             }
             loop {
                 let line = match rx.try_recv() {
@@ -682,11 +727,14 @@ mod host {
                 match v["op"].as_str().unwrap_or("") {
                     "start" => match start(&v) {
                         Ok(r) => rdp = Some(r),
-                        Err(e) => say(json!({"ev":"error", "text":e})),
+                        Err(e) => {
+                            log(&format!("error: {e}"));
+                            say(json!({"ev":"error", "text":e}))
+                        }
                     },
                     "place" => {
                         if let Some(r) = rdp.as_mut() {
-                            place(r.win, &v);
+                            place(r, &v);
                             r.resize(v["w"].as_i64().unwrap_or(0) as i32, v["h"].as_i64().unwrap_or(0) as i32);
                         }
                     }

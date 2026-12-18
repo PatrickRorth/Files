@@ -35,25 +35,38 @@ pub struct Progress {
     pub label: String,
 }
 
+/// Where events go: the window, or the stdout of an identity helper (see broker.rs).
+pub type Emit = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
+
+pub fn app_emit(app: tauri::AppHandle) -> Emit {
+    use tauri::Emitter;
+    Arc::new(move |event, payload| {
+        let _ = app.emit(event, payload);
+    })
+}
+
 /// Sends `tool-progress` events, at most about ten per second (plus the final one).
 pub struct Reporter {
-    app: Option<tauri::AppHandle>,
+    emit: Option<Emit>,
     job: u64,
     last: Instant,
 }
 
 impl Reporter {
     pub fn new(app: Option<tauri::AppHandle>, job: u64) -> Reporter {
-        Reporter { app, job, last: Instant::now() - Duration::from_secs(1) }
+        Reporter::to(app.map(app_emit), job)
+    }
+    pub fn to(emit: Option<Emit>, job: u64) -> Reporter {
+        Reporter { emit, job, last: Instant::now() - Duration::from_secs(1) }
     }
     pub fn report(&mut self, done: u64, total: u64, label: &str) {
         if self.last.elapsed() < Duration::from_millis(100) && done < total {
             return;
         }
         self.last = Instant::now();
-        if let Some(app) = &self.app {
-            use tauri::Emitter;
-            let _ = app.emit("tool-progress", Progress { job: self.job, done, total, label: label.to_string() });
+        if let Some(emit) = &self.emit {
+            let p = Progress { job: self.job, done, total, label: label.to_string() };
+            emit("tool-progress", serde_json::to_value(p).unwrap_or_default());
         }
     }
 }

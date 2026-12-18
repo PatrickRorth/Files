@@ -301,7 +301,11 @@ connection (kept in Windows Credential Manager, never in Files' own files). Copy
 can be passed through. **All remote desktops…** (also in the wrench menu) lists them by folder with search,
 star, edit, duplicate, move to folder, copy address and delete; right-click a folder to rename it. The remote screen
 is Windows' own Remote Desktop control, in a helper process: if it crashes, Files stays. It hides while a menu or
-window is open in Files.
+window is open in Files. What the connection did (connected, dropped and why) is written to `rdp-log.txt` in Files'
+settings folder.
+
+All tools also work in a tab with a saved identity: they run in that identity's helper process, which reaches the
+network as the identity, also for the programs a tool starts (PowerShell, Robocopy, Git).
 
 The wrench button in the toolbar, the command palette (Ctrl+K or Ctrl+Shift+P) and right-click → Tools open these:
 

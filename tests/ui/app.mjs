@@ -94,6 +94,7 @@ export class App {
     this.problems = []; this.opened = []; this.asked = []; this.answers = {};
     // --new-window: otherwise an open Files would take over the request, and this one would quit.
     this.proc = spawn(exe(), ['--new-window', this.dir], {stdio:'ignore', env:{...process.env, WEBVIEW2_USER_DATA_FOLDER:profile, FILES_TEST_NOTES_DIR:path.join(this.home, 'notes'), FILES_TEST_RDP_FILE:path.join(this.home, 'rdp.json'),
+      FILES_TEST_IDENTITIES_FILE:path.join(this.home, 'identities.json'),
       // `nobin` behaves like a network drive: no Recycle Bin, and the server keeps the previous versions in `snaps`.
       FILES_TEST_NO_BIN:path.join(this.dir, 'nobin'), FILES_TEST_SNAPSHOTS:`${path.join(this.dir, 'nobin')}|${path.join(this.home, 'snaps')}`,
       // The window may be behind others; it has to keep drawing.

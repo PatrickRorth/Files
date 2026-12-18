@@ -61,10 +61,7 @@ fn as_me(path: &str) -> Result<bool, String> {
 pub fn as_identity(path: &str, qualified: &str, password: &str, name: &str) -> Result<(), String> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{CreateProcessWithLogonW, CREATE_NEW_CONSOLE, CREATE_UNICODE_ENVIRONMENT, LOGON_NETCREDENTIALS_ONLY, PROCESS_INFORMATION, STARTUPINFOW};
-    let (domain, user) = match qualified.split_once('\\') {
-        Some((d, u)) => (d.to_string(), u.to_string()),
-        None => (String::new(), qualified.to_string()),
-    };
+    let (user, domain) = crate::identity::netonly_parts(qualified);
     let sys = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
     let exe = format!("{sys}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
     let enc = encode_command(&start_script(path, &format!("PowerShell as {name} ({qualified})")));

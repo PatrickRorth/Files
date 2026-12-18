@@ -1214,7 +1214,8 @@ function identMenu(){
     '-', {label:'Add identity…', icon:'plus', run:() => editIdentity(null, saved => setIdent(saved.id))},
     {label:'Manage identities…', icon:'settings', run:() => openSettings('identities')}]);
 }
-function editIdentity(x, after){
+// `back` runs when the window is cancelled (it was opened from another window).
+function editIdentity(x, after, back){
   hideMenu();
   const m = $('#modal');
   let color = x ? x.color : ID_COLORS[S.ids.length % ID_COLORS.length];
@@ -1230,7 +1231,7 @@ function editIdentity(x, after){
     <div class="row"><button type="button" class="btn" id="idCancel">Cancel</button><button type="submit" class="btn primary" id="idSave">${x ? 'Save' : 'Add identity'}</button></div></form>`;
   m.hidden = false;
   m.onclick = e => {
-    if (e.target === m || e.target.closest('#idCancel')){ closeModal(); return; }
+    if (e.target === m || e.target.closest('#idCancel')){ closeModal(); if (back) back(); return; }
     const c = e.target.closest('[data-c]');
     if (c){ color = c.dataset.c; m.querySelectorAll('.colors button').forEach(b => b.classList.toggle('on', b === c)); }
   };
@@ -1368,18 +1369,21 @@ async function saveRdp(c, password = null, said = ''){
   } catch (e){ err(e); return null; }
 }
 // New connection (c null) or edit one. `after(saved)` runs once it's saved; `focus` is the field to start in.
-function editRdp(c, after, focus = 'rdpName'){
+// `draft`: what was typed before New identity… took over the window, put back when it closes.
+function editRdp(c, after, focus = 'rdpName', draft = null, wasBack = false){
   hideMenu();
   // Opened from the list of connections: that window goes back once this one closes.
-  const back = rdpMgrOpen; toolCleanup = null; rdpMgr = null; rdpMgrOpen = false;
-  const m = $('#modal'), x = c || {id:'', name:'', host:'', port:0, folder:'', cred:'ask', identity:'', user:'', domain:'', clipboard:true, drives:false, starred:false};
-  const credOpt = (v, l) => `<option value="${esc(v)}"${(x.cred === 'identity' ? 'id:' + x.identity : x.cred) === v ? ' selected' : ''}>${esc(l)}</option>`;
+  const back = rdpMgrOpen || wasBack; toolCleanup = null; rdpMgr = null; rdpMgrOpen = false;
+  const m = $('#modal'), x = draft || c || {id:'', name:'', host:'', port:0, folder:'', cred:'ask', identity:'', user:'', domain:'', clipboard:true, drives:false, starred:false};
+  const credOpt = (v, l) => `<option value="${v}"${x.cred === v ? ' selected' : ''}>${l}</option>`;
+  const idPick = x.cred === 'identity' && identOf(x.identity) ? x.identity : (S.ids[0] || {}).id;
   m.innerHTML = `<form class="modal idform rdpform" id="rdpForm" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="rdpTitle">
     <h2 id="rdpTitle">${c ? 'Edit remote desktop' : 'Add remote desktop'}</h2>
     <label>Name<input id="rdpName" value="${esc(x.name)}" placeholder="File server"></label>
     <label>Computer<input id="rdpHost" value="${esc(x.host ? rdpAddr(x) : '')}" placeholder="server01 or server01.contoso.local:3390" spellcheck="false"></label>
     <label>Folder<input id="rdpFolder" value="${esc(x.folder)}" list="rdpFolders" placeholder="None"><datalist id="rdpFolders">${rdpFolders().map(f => `<option value="${esc(f)}">`).join('')}</datalist></label>
-    <label>Sign in<select id="rdpCred">${credOpt('ask', 'Ask when connecting')}${S.ids.map(i => credOpt('id:' + i.id, `As ${i.name} (${qual(i)})`)).join('')}${credOpt('saved', 'With a password saved for this connection')}</select></label>
+    <label>Sign in<select id="rdpCred">${credOpt('ask', 'Ask when connecting')}${credOpt('identity', 'With one of your saved identities')}${credOpt('saved', 'With a password saved for this connection')}</select></label>
+    <label id="rdpIdL">Identity<select id="rdpId">${S.ids.map(i => `<option value="${esc(i.id)}"${i.id === idPick ? ' selected' : ''}>${esc(i.name)} (${esc(qual(i))})</option>`).join('')}<option value="+new">New identity…</option></select></label>
     <label id="rdpUserL">User name<input id="rdpUser" value="${esc(x.domain ? x.domain + '\\' + x.user : x.user)}" placeholder="CONTOSO\\admin" spellcheck="false"></label>
     <label id="rdpPassL">Password<input id="rdpPass" type="password" placeholder="${c && c.cred === 'saved' ? 'Leave empty to keep the saved password' : ''}"></label>
     <div class="hint" id="rdpHint"></div>
@@ -1388,14 +1392,25 @@ function editRdp(c, after, focus = 'rdpName'){
     <div class="row">${c ? '<button type="button" class="btn danger" id="rdpDel" style="margin-right:auto">Delete</button>' : ''}<button type="button" class="btn" id="rdpCancel">Cancel</button><button type="submit" class="btn primary" id="rdpSave">${c ? 'Save' : 'Add'}</button></div></form>`;
   m.hidden = false;
   const cred = () => $('#rdpCred').value;
+  const typed = () => ({...x, name:$('#rdpName').value, host:$('#rdpHost').value, port:0, folder:$('#rdpFolder').value, cred:cred(),
+    identity:cred() === 'identity' ? $('#rdpId').value : '', user:cred() === 'identity' ? '' : $('#rdpUser').value, domain:'',
+    clipboard:$('#rdpClip').checked, drives:$('#rdpDrives').checked});
   const shape = () => {
     const v = cred();
-    $('#rdpUserL').hidden = v.startsWith('id:'); $('#rdpPassL').hidden = v !== 'saved';
+    // No identity yet: picking this goes straight to making one.
+    if (v === 'identity' && $('#rdpId').value === '+new') return newIdent();
+    $('#rdpIdL').hidden = v !== 'identity'; $('#rdpUserL').hidden = v === 'identity'; $('#rdpPassL').hidden = v !== 'saved';
     $('#rdpUserL').firstChild.textContent = v === 'saved' ? 'User name' : 'User name (optional)';
     $('#rdpHint').textContent = v === 'saved' ? 'The password is kept in Windows Credential Manager, never in Files’ own files.'
       : v === 'ask' ? 'Windows asks for the password each time, in its own window.' : 'Uses the user name and password of this identity. Change them under Settings → Identities.';
   };
-  shape(); $('#rdpCred').onchange = shape;
+  const newIdent = () => {
+    const d = {...typed(), cred:'identity'};
+    editIdentity(null, saved => editRdp(c, after, 'rdpName', {...d, identity:saved.id}, back), () => editRdp(c, after, 'rdpName', {...d, cred:S.ids.length ? 'identity' : 'ask'}, back));
+  };
+  $('#rdpId').onchange = () => { if ($('#rdpId').value === '+new') newIdent(); };
+  if (x.cred !== 'identity' || S.ids.length) shape(); else { x.cred = 'ask'; $('#rdpCred').value = 'ask'; shape(); }
+  $('#rdpCred').onchange = shape;
   m.onclick = e => {
     if (e.target === m || e.target.closest('#rdpCancel')){ closeModal(); if (back) openRdpManager(); return; }
     if (e.target.closest('#rdpDel')){ closeModal(); removeRdp(c); }
@@ -1403,9 +1418,7 @@ function editRdp(c, after, focus = 'rdpName'){
   $('#rdpForm').onsubmit = async ev => {
     ev.preventDefault();
     const v = cred(), btn = $('#rdpSave'); btn.disabled = true;
-    const conn = {...x, name:$('#rdpName').value, host:$('#rdpHost').value, port:0, folder:$('#rdpFolder').value,
-      cred:v.startsWith('id:') ? 'identity' : v, identity:v.startsWith('id:') ? v.slice(3) : '',
-      user:v.startsWith('id:') ? '' : $('#rdpUser').value, domain:'', clipboard:$('#rdpClip').checked, drives:$('#rdpDrives').checked};
+    const conn = typed();
     const pass = v === 'saved' ? $('#rdpPass').value : null;
     try {
       const saved = await invoke('rdp_save', {conn, password:pass || null});

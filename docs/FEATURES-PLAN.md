@@ -427,3 +427,7 @@ Log:
   - Not tested: a real RDP server (none here), so not yet: drawing above the page, sign-in, resizing, keyboard focus,
     high DPI, a saved password or identity reaching the server.
   - Skipped: .rdp import/export, gateway, multi-monitor, a reachability dot, RDP in split view.
+  - Sign in: a third choice, With one of your saved identities, with its own list of the identities and New identity…
+    (with none saved, picking it opens Add identity; cancelling comes back to the form with what was typed).
+    Tested: screenshots of that path with no identities. Not tested: the list with identities in it (none here,
+    and tests don't make real ones).

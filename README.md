@@ -296,7 +296,7 @@ Nothing readable is written to the PC.
 
 Remote desktops open in a tab, next to your folders. **Add remote desktop…** under Remote desktops in the sidebar:
 a name, the computer (`server01`, `server01.contoso.local:3390`), a folder to file it under, and how to sign in:
-Windows asks each time, as one of your identities (Settings → Identities), or with a password saved for this
+Windows asks each time, with one of your saved identities (picked from a list, or New identity… right there), or with a password saved for this
 connection (kept in Windows Credential Manager, never in Files' own files). Copy and paste and this PC's drives
 can be passed through. **All remote desktops…** (also in the wrench menu) lists them by folder with search,
 star, edit, duplicate, move to folder, copy address and delete; right-click a folder to rename it. The remote screen

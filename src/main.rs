@@ -16,6 +16,7 @@ mod queue;
 mod recycle;
 mod identity;
 mod network;
+mod rdp;
 mod notes;
 mod versions;
 mod shell;
@@ -1165,7 +1166,62 @@ async fn identity_save(
 #[tauri::command]
 async fn identity_remove(b: tauri::State<'_, Brokers>, id: String) -> Res<()> {
     b.stop(&id);
-    blocking(move || identity::remove(&id)).await
+    blocking(move || {
+        identity::remove(&id)?;
+        rdp::forget_identity(&id);
+        Ok(())
+    })
+    .await
+}
+
+/* ---------- Remote desktop (src/rdp.rs) ---------- */
+
+#[tauri::command]
+fn rdp_list() -> Vec<rdp::Connection> {
+    rdp::list()
+}
+
+#[tauri::command]
+async fn rdp_save(conn: rdp::Connection, password: Option<String>) -> Res<rdp::Connection> {
+    blocking(move || rdp::save(conn, password)).await
+}
+
+#[tauri::command]
+async fn rdp_remove(sessions: tauri::State<'_, rdp::Sessions>, id: String, keys: Vec<String>) -> Res<()> {
+    keys.iter().for_each(|k| sessions.close(k));
+    blocking(move || rdp::remove(&id)).await
+}
+
+#[tauri::command]
+async fn rdp_rename_folder(from: String, to: String) -> Res<()> {
+    blocking(move || rdp::rename_folder(&from, &to)).await
+}
+
+/// Opens connection `id` in the tab `key`, over the part of the window `rect` (physical pixels).
+#[tauri::command]
+fn rdp_open(app: tauri::AppHandle, window: tauri::WebviewWindow, sessions: tauri::State<'_, rdp::Sessions>, key: String, id: String, rect: rdp::Rect, visible: bool) -> Res<()> {
+    let parent = hwnd_of(&window)?;
+    sessions.open(app, parent, &key, &id, rect, visible)
+}
+
+#[tauri::command]
+fn rdp_place(sessions: tauri::State<'_, rdp::Sessions>, key: String, rect: rdp::Rect, visible: bool) -> Res<()> {
+    sessions.place(&key, rect, visible)
+}
+
+#[tauri::command]
+fn rdp_focus(sessions: tauri::State<'_, rdp::Sessions>, key: String) -> Res<()> {
+    sessions.focus(&key)
+}
+
+#[tauri::command]
+fn rdp_disconnect(sessions: tauri::State<'_, rdp::Sessions>, key: String) -> Res<()> {
+    sessions.disconnect(&key)
+}
+
+#[tauri::command]
+fn rdp_close(sessions: tauri::State<'_, rdp::Sessions>, key: String) {
+    sessions.close(&key)
 }
 
 /* ---------- Tools (docs/TOOLS-PLAN.md) ---------- */
@@ -2119,6 +2175,10 @@ fn main() {
         // Started by Task Scheduler: run the saved job without a window, then quit.
         std::process::exit(tools::robojobs::run_headless(&args[2]));
     }
+    #[cfg(windows)]
+    if args.len() >= 2 && args[1] == "--rdp-host" {
+        std::process::exit(rdp::serve());
+    }
     if args.len() >= 2 && args[1] == "--menu-host" {
         std::process::exit(menuhost::serve());
     }
@@ -2171,6 +2231,7 @@ fn main() {
         .manage(queue::Queue::default())
         .manage(Watch(std::sync::Mutex::new(None)))
         .manage(Brokers::default())
+        .manage(rdp::Sessions::default())
         .manage(tools::jobs::Jobs::default())
         .manage(tools::sizemap::Scans::default())
         .manage(ShellMenu(std::sync::Arc::new(shellmenu::Menus::new(menuhost::host_menu, Default::default()))))
@@ -2264,6 +2325,15 @@ fn main() {
             identity_list,
             identity_save,
             identity_remove,
+            rdp_list,
+            rdp_save,
+            rdp_remove,
+            rdp_rename_folder,
+            rdp_open,
+            rdp_place,
+            rdp_focus,
+            rdp_disconnect,
+            rdp_close,
             tool_cancel,
             tool_longpaths,
             tool_hash,

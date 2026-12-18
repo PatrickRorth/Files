@@ -376,6 +376,29 @@ kbd{font-family:var(--f-mono);font-size:10.5px;color:var(--fg3);border:1px solid
 .npage .nbody{min-height:320px}
 .app.notes-mode #lochead,.app.notes-mode #notice,.app.notes-mode #grepbar,.app.notes-mode #slot1,.app.notes-mode #psplit,.app.notes-mode #status,.app.notes-mode #bSplit,.app.notes-mode #bHidden,.app.notes-mode #bPreview,.app.notes-mode #sGrep{display:none!important}
 .app.notes-mode .side-foot .btn{justify-content:center}
+.app.rdp-mode #lochead,.app.rdp-mode #notice,.app.rdp-mode #grepbar,.app.rdp-mode #slot1,.app.rdp-mode #psplit,.app.rdp-mode #status,.app.rdp-mode #bSplit,.app.rdp-mode #bHidden,.app.rdp-mode #bPreview,.app.rdp-mode #sGrep{display:none!important}
+.app.rdp-mode #main{overflow:hidden}
+.rdpv.bad p{color:var(--t-red)}
+.sfolder{display:flex;align-items:center;gap:7px;padding:7px 8px 3px 10px;font-size:11.5px;color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sfolder .ic{width:13px;height:13px}
+.rdpform select{height:32px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);padding:0 8px;color:var(--fg);font:inherit}
+.rdpform .chk{flex-direction:row;align-items:center;gap:8px;color:var(--fg)}
+.rdpform .chk input{height:auto}
+.rdpform [hidden]{display:none!important}
+.tsearch{height:32px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);padding:0 10px;color:var(--fg);font:inherit;outline:none}
+.tsearch:focus{border-color:var(--accent)}
+.rdplist{border:1px solid var(--line);border-radius:10px;overflow:auto;flex:1;min-height:160px}
+.rdpfolder{display:flex;align-items:center;gap:8px;padding:10px 12px 6px;font-size:12px;font-weight:600;color:var(--fg2);border-bottom:1px solid var(--line)}
+.rdpfolder small{color:var(--fg3);font-weight:400}
+.rdpfolder .ic{width:14px;height:14px}
+.rdprow{display:grid;grid-template-columns:30px minmax(0,1fr) minmax(0,240px) auto 30px 30px;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
+.rdprow:hover{background:var(--hover)}
+.rdprow .rn{display:flex;flex-direction:column;min-width:0}
+.rdprow .rn b,.rdprow .rn small,.rdprow .rs{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rdprow .rn small,.rdprow .rs{color:var(--fg3);font-size:12px}
+.rdprow .rstar{color:var(--fg3)}
+.rdprow .rstar.on{color:var(--t-yellow)}
+.rdprow .iconbtn{width:28px;height:28px}
 .nbody{flex:1;min-height:200px;resize:none;border:1px solid var(--line2);border-radius:10px;background:var(--bg);color:var(--fg);padding:10px 12px;font:12.5px/1.6 var(--f-mono);outline:none}
 .nbody:focus{border-color:var(--accent)}
 .nlines{flex:1;overflow:auto;display:flex;flex-direction:column;gap:5px;min-height:0}
@@ -905,7 +928,10 @@ const WIN = /Windows/.test(navigator.userAgent);
 const SEP = WIN ? '\\' : '/';
 const MOD = 'Ctrl+';
 const KEY = 'drawer-desktop:v1'; // kept from the earlier name so saved settings carry over
-const PC = '::pc', STARRED = '::starred', RECENT = '::recent', TRASH = '::trash', NOTES_LOC = '::notes';
+const PC = '::pc', STARRED = '::starred', RECENT = '::recent', TRASH = '::trash', NOTES_LOC = '::notes', RDP_LOC = '::rdp:';
+const isRdp = loc => typeof loc === 'string' && loc.startsWith(RDP_LOC);
+// The Notes tab and remote desktop tabs have no files: file clicks, menus and shortcuts don't apply there.
+const otherTab = () => T().loc === NOTES_LOC || isRdp(T().loc);
 const isPath = l => typeof l === 'string' && !l.startsWith('::');
 const KB = 1024, MB = KB * 1024, GB = MB * 1024, DAY = 864e5;
 
@@ -1225,6 +1251,247 @@ function editIdentity(x, after){
   };
   $('#idName').focus();
 }
+/* ---------- Remote desktop (src/rdp.rs) ---------- */
+// A remote desktop tab is a pane at ::rdp:<connection id>. The remote screen is a native window (Windows' own RDP
+// control, in a helper process) laid over the file list. HTML can't draw over it, so it hides while a menu, window
+// or the command palette is open, and in other tabs.
+let RDPC = [];          // saved connections
+const RDPS = new Map(); // open ones, by tab: pane key → {pane, id, hk (helper key), state, text, sig}
+const rdpKeys = new WeakMap(); let rdpSeq = 0;
+const rdpKey = pane => { if (!rdpKeys.has(pane)) rdpKeys.set(pane, 'p' + (++rdpSeq)); return rdpKeys.get(pane); };
+const rdpConn = id => RDPC.find(c => c.id === id);
+const rdpAddr = c => c.host + (c.port && c.port !== 3389 ? ':' + c.port : '');
+const rdpFolders = () => [...new Set(RDPC.map(c => c.folder).filter(Boolean))].sort(collator.compare);
+const rdpSorted = list => list.slice().sort((a, b) => (b.starred - a.starred) || collator.compare(a.name, b.name));
+async function loadRdp(){ try { RDPC = await invoke('rdp_list'); } catch { RDPC = []; } }
+function rdpSignIn(c){
+  if (c.cred === 'identity'){ const x = identOf(c.identity); return x ? `As ${x.name}` : 'Asks for a password'; }
+  if (c.cred === 'saved') return `As ${c.domain ? c.domain + '\\' : ''}${c.user}`;
+  return c.user ? `Asks for ${c.domain ? c.domain + '\\' : ''}${c.user}’s password` : 'Asks for a user name and password';
+}
+function rdpRect(){
+  const r = main.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  return {x:Math.round(r.left * d), y:Math.round(r.top * d), w:Math.max(1, Math.round(r.width * d)), h:Math.max(1, Math.round(r.height * d))};
+}
+const rdpCovered = () => !$('#modal').hidden || !pal.hidden || !!document.querySelector('.ctx') || document.hidden;
+// Puts each open remote screen where it belongs: over the list in its own tab, hidden everywhere else.
+function rdpSync(){
+  if (!RDPS.size) return;
+  const panes = new Set(allPanes());
+  for (const [k, s] of [...RDPS]){
+    if (panes.has(s.pane) && s.pane.loc === RDP_LOC + s.id) continue;
+    RDPS.delete(k); invoke('rdp_close', {key:s.hk}).catch(() => {}); // its tab closed or went somewhere else
+  }
+  const cur = isRdp(T().loc) ? rdpKey(T()) : null, covered = rdpCovered(), rect = rdpRect();
+  for (const [k, s] of RDPS){
+    const vis = k === cur && !covered && ['connected', 'loggedin', 'reconnecting'].includes(s.state);
+    const sig = vis ? `${rect.x},${rect.y},${rect.w},${rect.h}` : '-';
+    if (s.sig === sig) continue;
+    s.sig = sig;
+    invoke('rdp_place', {key:s.hk, rect, visible:vis}).catch(() => {});
+  }
+}
+let rdpSoon = 0;
+const rdpLater = () => { if (RDPS.size && !rdpSoon) rdpSoon = requestAnimationFrame(() => { rdpSoon = 0; rdpSync(); }); };
+// Started with the window: the remote screens follow menus, windows, resizing and the list's place.
+function rdpWatch(){
+  new MutationObserver(rdpLater).observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['hidden']});
+  new ResizeObserver(rdpLater).observe(main);
+  window.addEventListener('resize', rdpLater);
+  document.addEventListener('visibilitychange', rdpLater);
+}
+if (TAURI && TAURI.event) TAURI.event.listen('rdp-event', ev => {
+  const p = ev.payload, s = [...RDPS.values()].find(x => x.hk === p.key); if (!s) return;
+  if (p.ev === 'state'){
+    s.state = p.state;
+    if (p.state === 'disconnected') s.text = p.normal ? '' : (p.text || `The connection ended (code ${p.reason}).`);
+  } else if (p.ev === 'error'){ s.state = 'failed'; s.text = p.text; }
+  else if (p.ev === 'gone' && !['disconnected', 'failed'].includes(s.state)){ s.state = 'failed'; s.text = 'The remote desktop closed unexpectedly. Files is fine.'; }
+  s.sig = null;
+  if (s.pane === T()) render(); else rdpSync();
+});
+async function rdpConnect(pane){
+  const id = pane.loc.slice(RDP_LOC.length);
+  if (!rdpConn(id)) return toast('This connection was deleted.', true);
+  const k = rdpKey(pane), old = RDPS.get(k);
+  if (old) invoke('rdp_close', {key:old.hk}).catch(() => {});
+  const s = {pane, id, hk:k + '.' + (++rdpSeq), state:'connecting', text:'', sig:null};
+  RDPS.set(k, s);
+  if (pane === T()) render();
+  try { await invoke('rdp_open', {key:s.hk, id, rect:rdpRect(), visible:false}); }
+  catch (e){ s.state = 'failed'; s.text = String((e && e.message) || e); if (pane === T()) render(); }
+}
+// Goes to the tab already showing this connection, or opens it in a new one.
+function openRdp(id){
+  const i = S.tabs.findIndex(t => t.panes.some(p => p.loc === RDP_LOC + id));
+  if (i >= 0){ S.tab = i; const t = S.tabs[i]; t.active = t.panes.findIndex(p => p.loc === RDP_LOC + id); persist(); render(); return; }
+  newTabAt(RDP_LOC + id);
+  rdpConnect(T());
+}
+function rdpDraw(){
+  const t = T(), id = t.loc.slice(RDP_LOC.length), c = rdpConn(id), s = RDPS.get(rdpKey(t)), state = s ? s.state : 'idle';
+  let h, p, actions = '';
+  if (!c){ h = 'This connection was deleted'; p = 'Close the tab, or add the connection again under Remote desktops in the sidebar.'; }
+  else if (state === 'connecting'){ h = `Connecting to ${esc(c.name)}…`; p = `${esc(rdpAddr(c))}. If Windows asks for a password or about the certificate, answer in its window.`; actions = `<button class="btn" data-act="rdp-stop">Stop</button>`; }
+  else if (['connected', 'loggedin', 'reconnecting'].includes(state)){ h = esc(c.name); p = state === 'reconnecting' ? 'The connection dropped. Connecting again…' : 'Close the menu or window that’s open to see the remote desktop.'; }
+  else {
+    h = esc(c.name);
+    p = s && s.text ? esc(s.text) : state === 'disconnected' ? 'Disconnected.' : `${esc(rdpAddr(c))} · ${esc(rdpSignIn(c))}`;
+    actions = `<button class="btn primary" data-act="rdp-connect">${s ? 'Connect again' : 'Connect'}</button><button class="btn" data-act="rdp-edit" data-arg="${esc(id)}">Edit…</button>`;
+  }
+  main.innerHTML = `<div class="empty rdpv${s && s.text ? ' bad' : ''}"><div class="eic">${state === 'connecting' ? '<span class="spin"></span>' : ic('monitor')}</div><h3>${h}</h3><p>${p}</p>${actions ? `<div class="row">${actions}</div>` : ''}</div>`;
+}
+function rdpSideRows(row){
+  const by = f => rdpSorted(RDPC.filter(c => c.folder === f));
+  const line = (c, depth) => row(RDP_LOC + c.id, c.name, ic('monitor'), {depth, drop:false, extra:c.starred ? `<span class="cnt">${ic('star')}</span>` : ''});
+  return by('').map(c => line(c, 0)).join('') +
+    rdpFolders().map(f => `<div class="sfolder" title="${esc(f)}">${ic('folder')}<span>${esc(f)}</span></div>` + by(f).map(c => line(c, 1)).join('')).join('') +
+    `<button class="sitem" data-act="rdp-add" style="padding-left:8px"><span class="tw none"></span>${ic('plus')}<span class="lb">Add remote desktop…</span></button>` +
+    (RDPC.length ? `<button class="sitem" data-act="rdp-manage" style="padding-left:8px"><span class="tw none"></span>${ic('apps')}<span class="lb">All remote desktops…</span></button>` : '');
+}
+function rdpMenu(c){
+  return [{label:'Connect', icon:'monitor', run:() => openRdp(c.id)},
+    {label:'Edit…', icon:'pencil', run:() => editRdp(c)}, {label:'Duplicate', icon:'copy', run:() => saveRdp({...c, id:'', name:c.name + ' (copy)', cred:c.cred === 'saved' ? 'ask' : c.cred}, null, 'Duplicated')},
+    {label:c.starred ? 'Unstar' : 'Star', icon:'star', run:() => saveRdp({...c, starred:!c.starred})},
+    {label:'Move to folder', icon:'folder', children:[{label:'No folder', icon:c.folder ? 'folder' : 'check', run:() => saveRdp({...c, folder:''})},
+      ...rdpFolders().map(f => ({label:f, icon:f === c.folder ? 'check' : 'folder', run:() => saveRdp({...c, folder:f})})),
+      {label:'New folder…', icon:'folderplus', run:() => editRdp(c, null, 'rdpFolder')}]},
+    {label:'Copy address', icon:'link', run:() => copyText(rdpAddr(c), 'Address copied')}, '-',
+    {label:'Delete…', icon:'trash', danger:true, run:() => removeRdp(c)}];
+}
+async function saveRdp(c, password = null, said = ''){
+  try {
+    const saved = await invoke('rdp_save', {conn:{...c, port:c.id ? c.port : 0}, password});
+    await loadRdp(); renderSide(); if (isRdp(T().loc)) render(); if (rdpMgr) rdpMgr();
+    if (said) toast(`${said} “${saved.name}”`);
+    return saved;
+  } catch (e){ err(e); return null; }
+}
+// New connection (c null) or edit one. `after(saved)` runs once it's saved; `focus` is the field to start in.
+function editRdp(c, after, focus = 'rdpName'){
+  hideMenu();
+  // Opened from the list of connections: that window goes back once this one closes.
+  const back = rdpMgrOpen; toolCleanup = null; rdpMgr = null; rdpMgrOpen = false;
+  const m = $('#modal'), x = c || {id:'', name:'', host:'', port:0, folder:'', cred:'ask', identity:'', user:'', domain:'', clipboard:true, drives:false, starred:false};
+  const credOpt = (v, l) => `<option value="${esc(v)}"${(x.cred === 'identity' ? 'id:' + x.identity : x.cred) === v ? ' selected' : ''}>${esc(l)}</option>`;
+  m.innerHTML = `<form class="modal idform rdpform" id="rdpForm" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="rdpTitle">
+    <h2 id="rdpTitle">${c ? 'Edit remote desktop' : 'Add remote desktop'}</h2>
+    <label>Name<input id="rdpName" value="${esc(x.name)}" placeholder="File server"></label>
+    <label>Computer<input id="rdpHost" value="${esc(x.host ? rdpAddr(x) : '')}" placeholder="server01 or server01.contoso.local:3390" spellcheck="false"></label>
+    <label>Folder<input id="rdpFolder" value="${esc(x.folder)}" list="rdpFolders" placeholder="None"><datalist id="rdpFolders">${rdpFolders().map(f => `<option value="${esc(f)}">`).join('')}</datalist></label>
+    <label>Sign in<select id="rdpCred">${credOpt('ask', 'Ask when connecting')}${S.ids.map(i => credOpt('id:' + i.id, `As ${i.name} (${qual(i)})`)).join('')}${credOpt('saved', 'With a password saved for this connection')}</select></label>
+    <label id="rdpUserL">User name<input id="rdpUser" value="${esc(x.domain ? x.domain + '\\' + x.user : x.user)}" placeholder="CONTOSO\\admin" spellcheck="false"></label>
+    <label id="rdpPassL">Password<input id="rdpPass" type="password" placeholder="${c && c.cred === 'saved' ? 'Leave empty to keep the saved password' : ''}"></label>
+    <div class="hint" id="rdpHint"></div>
+    <label class="chk"><input type="checkbox" id="rdpClip"${x.clipboard ? ' checked' : ''}> Copy and paste between this PC and the remote desktop</label>
+    <label class="chk"><input type="checkbox" id="rdpDrives"${x.drives ? ' checked' : ''}> Show this PC’s drives on the remote desktop</label>
+    <div class="row">${c ? '<button type="button" class="btn danger" id="rdpDel" style="margin-right:auto">Delete</button>' : ''}<button type="button" class="btn" id="rdpCancel">Cancel</button><button type="submit" class="btn primary" id="rdpSave">${c ? 'Save' : 'Add'}</button></div></form>`;
+  m.hidden = false;
+  const cred = () => $('#rdpCred').value;
+  const shape = () => {
+    const v = cred();
+    $('#rdpUserL').hidden = v.startsWith('id:'); $('#rdpPassL').hidden = v !== 'saved';
+    $('#rdpUserL').firstChild.textContent = v === 'saved' ? 'User name' : 'User name (optional)';
+    $('#rdpHint').textContent = v === 'saved' ? 'The password is kept in Windows Credential Manager, never in Files’ own files.'
+      : v === 'ask' ? 'Windows asks for the password each time, in its own window.' : 'Uses the user name and password of this identity. Change them under Settings → Identities.';
+  };
+  shape(); $('#rdpCred').onchange = shape;
+  m.onclick = e => {
+    if (e.target === m || e.target.closest('#rdpCancel')){ closeModal(); if (back) openRdpManager(); return; }
+    if (e.target.closest('#rdpDel')){ closeModal(); removeRdp(c); }
+  };
+  $('#rdpForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const v = cred(), btn = $('#rdpSave'); btn.disabled = true;
+    const conn = {...x, name:$('#rdpName').value, host:$('#rdpHost').value, port:0, folder:$('#rdpFolder').value,
+      cred:v.startsWith('id:') ? 'identity' : v, identity:v.startsWith('id:') ? v.slice(3) : '',
+      user:v.startsWith('id:') ? '' : $('#rdpUser').value, domain:'', clipboard:$('#rdpClip').checked, drives:$('#rdpDrives').checked};
+    const pass = v === 'saved' ? $('#rdpPass').value : null;
+    try {
+      const saved = await invoke('rdp_save', {conn, password:pass || null});
+      $('#rdpPass').value = '';
+      closeModal(); await loadRdp(); renderSide(); if (isRdp(T().loc)) render();
+      toast(c ? `Saved “${saved.name}”` : `Added “${saved.name}”`);
+      if (back) openRdpManager();
+      if (after) after(saved);
+    } catch (e){ btn.disabled = false; err(e); }
+  };
+  $('#' + focus).focus();
+}
+function removeRdp(c){
+  hideMenu();
+  const back = rdpMgrOpen; toolCleanup = null; rdpMgr = null; rdpMgrOpen = false;
+  modal({title:`Delete “${c.name}”?`, body:`The connection${c.cred === 'saved' ? ' and its saved password are' : ' is'} removed from Files. Tabs showing it disconnect.`, confirm:'Delete', danger:true,
+    run: async () => {
+      const keys = [...RDPS.entries()].filter(([, s]) => s.id === c.id);
+      try {
+        await invoke('rdp_remove', {id:c.id, keys:keys.map(([, s]) => s.hk)});
+        keys.forEach(([k]) => RDPS.delete(k));
+        await loadRdp(); renderSide(); if (isRdp(T().loc)) render();
+        toast(`Deleted “${c.name}”`);
+      } catch (e){ err(e); }
+      if (back) openRdpManager();
+    }});
+}
+// The list of every connection, by folder, with search. Folders: right-click a folder's name to rename it.
+let rdpMgr = null, rdpMgrOpen = false, rdpQ = '';
+function openRdpManager(){
+  const w = toolWindow('Remote desktops', 'monitor', `
+    <div class="trow"><input id="rdpQ" class="tsearch" placeholder="Search by name, computer or folder" spellcheck="false" style="flex:1"><button class="btn primary" id="rdpAdd">${ic('plus')}Add remote desktop</button></div>
+    <div class="rdplist" id="rdpList"></div>`, () => { rdpMgr = null; rdpMgrOpen = false; });
+  w.classList.add('wide');
+  rdpMgrOpen = true;
+  const $w = q => w.querySelector(q);
+  const draw = rdpMgr = () => {
+    const q = rdpQ.trim().toLowerCase();
+    const hit = c => !q || [c.name, c.host, c.folder, c.user].some(s => (s || '').toLowerCase().includes(q));
+    const rowOf = c => `<div class="rdprow" data-rdp="${esc(c.id)}">
+      <button class="iconbtn rstar${c.starred ? ' on' : ''}" data-rstar title="${c.starred ? 'Unstar' : 'Star: shown first'}">${ic('star')}</button>
+      <span class="rn"><b>${esc(c.name)}</b><small>${esc(rdpAddr(c))}</small></span><span class="rs">${esc(rdpSignIn(c))}</span>
+      <button class="btn sm primary" data-rgo>Connect</button><button class="iconbtn" data-redit title="Edit">${ic('pencil')}</button><button class="iconbtn" data-rmore title="More">${ic('more')}</button></div>`;
+    const groups = [['', rdpSorted(RDPC.filter(c => !c.folder && hit(c)))], ...rdpFolders().map(f => [f, rdpSorted(RDPC.filter(c => c.folder === f && hit(c)))])].filter(([, l]) => l.length);
+    $w('#rdpList').innerHTML = !RDPC.length ? `<div class="zmore">No remote desktops yet. Add one to see it in a tab.</div>`
+      : !groups.length ? `<div class="zmore">Nothing matches “${esc(rdpQ)}”.</div>`
+      : groups.map(([f, l]) => (f || groups.length > 1 ? `<div class="rdpfolder" data-rfolder="${esc(f)}">${ic('folder')}<span>${esc(f || 'No folder')}</span><small>${l.length}</small></div>` : '') + l.map(rowOf).join('')).join('');
+  };
+  draw();
+  $w('#rdpQ').value = rdpQ;
+  $w('#rdpQ').oninput = () => { rdpQ = $w('#rdpQ').value; draw(); };
+  $w('#rdpAdd').onclick = () => editRdp(null);
+  w.addEventListener('click', e => {
+    const r = e.target.closest('[data-rdp]'), c = r && rdpConn(r.dataset.rdp);
+    if (!c) return;
+    if (e.target.closest('[data-rgo]')){ closeModal(); return openRdp(c.id); }
+    if (e.target.closest('[data-redit]')) return editRdp(c);
+    if (e.target.closest('[data-rstar]')) return saveRdp({...c, starred:!c.starred});
+    if (e.target.closest('[data-rmore]')){ const b = e.target.closest('[data-rmore]').getBoundingClientRect(); return showMenu(b.right - 220, b.bottom + 4, rdpMenu(c)); }
+  });
+  w.addEventListener('dblclick', e => { const r = e.target.closest('[data-rdp]'); if (r && !e.target.closest('button')){ closeModal(); openRdp(r.dataset.rdp); } });
+  w.addEventListener('contextmenu', e => {
+    const r = e.target.closest('[data-rdp]'), c = r && rdpConn(r.dataset.rdp);
+    if (c){ e.preventDefault(); return showMenu(e.clientX, e.clientY, rdpMenu(c)); }
+    const f = e.target.closest('[data-rfolder]');
+    if (f && f.dataset.rfolder){ e.preventDefault(); const name = f.dataset.rfolder; showMenu(e.clientX, e.clientY, [
+      {label:'Rename folder…', icon:'pencil', run:() => rdpRenameFolder(f, name)},
+      {label:'Remove folder (keep its connections)', icon:'x', run:async () => { try { await invoke('rdp_rename_folder', {from:name, to:''}); await loadRdp(); renderSide(); draw(); } catch (er){ err(er); } }}]); }
+  });
+  $w('#rdpQ').focus();
+}
+function rdpRenameFolder(el, name){
+  const span = el.querySelector('span');
+  span.innerHTML = `<input class="tsearch" value="${esc(name)}" style="height:26px">`;
+  const i = span.querySelector('input'); i.focus(); i.select();
+  let fin = false;
+  const done = async ok => {
+    if (fin) return; fin = true;
+    const to = i.value.trim();
+    if (ok && to && to !== name){ try { await invoke('rdp_rename_folder', {from:name, to}); await loadRdp(); renderSide(); } catch (e){ err(e); } }
+    if (rdpMgr) rdpMgr();
+  };
+  i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); });
+  i.addEventListener('blur', () => done(true));
+}
+
 function removeIdentity(x){
   modal({title:`Remove “${x.name}”?`, body:'Tabs that use it switch back to your own account, and its password is deleted from Windows Credential Manager.', confirm:'Remove identity', danger:true,
     run: async () => {
@@ -1234,7 +1501,7 @@ function removeIdentity(x){
     }});
 }
 let ITEMS = [], BY = new Map();
-const SET_DEFAULT = {theme:'system', density:'comfortable', singleClick:false, start:'last', showExt:true, thumbs:true, foldersFirst:true, confirmTrash:false, newTab:'current', showLibrary:true, showTags:true, copyMethod:'ask', verifyCopies:false, autoUpdate:true, updChecked:0, collapsed:[], sideTools:['versions', 'notes', 'compare']};
+const SET_DEFAULT = {theme:'system', density:'comfortable', singleClick:false, start:'last', showExt:true, thumbs:true, foldersFirst:true, confirmTrash:false, newTab:'current', showLibrary:true, showTags:true, showRdp:true, copyMethod:'ask', verifyCopies:false, autoUpdate:true, updChecked:0, collapsed:[], sideTools:['versions', 'notes', 'compare']};
 let SET = {...SET_DEFAULT};
 function applySettings(){
   if (SET.theme === 'system') document.documentElement.removeAttribute('data-theme');
@@ -1338,11 +1605,12 @@ function locName(loc){
   if (loc === RECENT) return 'Recent folders';
   if (loc === TRASH) return 'Recycle Bin';
   if (loc === NOTES_LOC) return 'Notes';
+  if (isRdp(loc)) return (rdpConn(loc.slice(RDP_LOC.length)) || {name:'Remote desktop'}).name;
   if (loc.startsWith('::tag:')) return (TAGS.find(t => t.id === loc.slice(6)) || {name:'Tag'}).name;
   return displayName(loc);
 }
 function locIcon(loc){
-  if (loc === PC) return 'pc'; if (loc === NOTES_LOC) return 'note'; if (loc === STARRED) return 'star'; if (loc === RECENT) return 'clock'; if (loc === TRASH) return 'trash';
+  if (loc === PC) return 'pc'; if (loc === NOTES_LOC) return 'note'; if (isRdp(loc)) return 'monitor'; if (loc === STARRED) return 'star'; if (loc === RECENT) return 'clock'; if (loc === TRASH) return 'trash';
   if (isPath(loc)){ if (isRoot(loc)) return 'drive'; const pl = S.places.find(p => samePath(p.path, loc)); if (pl) return PLACE_ICON[pl.id] || 'folder'; }
   return 'folder';
 }
@@ -1395,7 +1663,7 @@ async function loadDrives(){ try { S.allDrives = await invoke('drives'); } catch
 async function listLoc(loc, q, ident){
   const A = a => ident === undefined ? a : {...a, identity:ident};
   let raw;
-  if (loc === NOTES_LOC) return [];
+  if (loc === NOTES_LOC || isRdp(loc)) return [];
   if (loc === PC){
     await loadDrives();
     raw = [...S.places.map(p => ({name:p.name, path:p.path, dir:true, place:p.id, size:0, modified:0})),
@@ -1540,6 +1808,7 @@ function splitMenu(){
 let tok = 0;
 async function refresh(opt = {}){
   const t = T(), my = ++tok, loc = t.loc, q = t.q.trim();
+  if (isRdp(loc)){ S.loading = false; render(); return; }
   if (!opt.keep){ S.sel.clear(); S.focus = null; S.anchor = null; S.renaming = null; }
   // Searching names in the open tab shows results along the way. Coming back to a search keeps what it found.
   const names = TAURI && q && !S.grepOn && isPath(loc) && !isServer(loc) && !curId();
@@ -1614,9 +1883,11 @@ function render(){
   BY = new Map(ITEMS.map(e => [e.key, e]));
   for (const k of [...S.sel]) if (!BY.has(k)) S.sel.delete(k);
   if (S.focus && !BY.has(S.focus)) S.focus = null;
-  const nm = T().loc === NOTES_LOC;
-  app.classList.toggle('no-preview', !S.preview || nm);
+  const nm = T().loc === NOTES_LOC, rm = isRdp(T().loc);
+  app.classList.toggle('no-preview', !S.preview || nm || rm);
   app.classList.toggle('notes-mode', nm);
+  app.classList.toggle('rdp-mode', rm);
+  if (rm){ renderSide(); renderTabs(); renderToolbar(); renderPanes(); rdpDraw(); rdpSync(); return; }
   if (nm){
     renderTabs(); renderToolbar();
     // Redraw the notes only when they aren't on screen yet or the search changed, so typing in a note isn't interrupted.
@@ -1624,6 +1895,7 @@ function render(){
     return;
   }
   renderSide(); renderTabs(); renderToolbar(); renderHead(); renderNotice(); renderMain(); renderPreview(); renderStatus(); renderPanes();
+  rdpSync();
 }
 
 const treeSort = list => list.slice().sort((a, b) => collator.compare(a.name, b.name));
@@ -1673,6 +1945,7 @@ function renderSide(){
         row(RECENT, 'Recent folders', ic('clock'), {drop:false}) +
         row(STARRED, 'Starred', ic('star'), {extra:starCount ? `<span class="cnt">${starCount}</span>` : ''}) +
         row(TRASH, 'Recycle Bin', ic('trash'))) : ''}
+      ${SET.showRdp ? group('rdp', 'Remote desktops', () => rdpSideRows(row)) : ''}
       ${SET.showTags ? group('tags', 'Tags', () => TAGS.map(t => { const n = Object.values(S.tags).filter(a => a.includes(t.id)).length; return row('::tag:' + t.id, t.name, tagDot(t.id), {extra:n ? `<span class="cnt">${n}</span>` : ''}); }).join('') +
         `<button class="sitem" data-act="new-tag" style="padding-left:8px" title="Make a tag of your own. Right-click a tag to rename, recolor or delete it."><span class="tw none"></span>${ic('plus')}<span class="lb">New tag…</span></button>`) : ''}
     </nav>
@@ -1836,7 +2109,7 @@ const badges = e => gitBadge(e) + (e.cloud ? `<span class="cloud-badge" title="O
 
 function renderMain(){
   const t = T();
-  if (t.loc === NOTES_LOC) return;
+  if (t.loc === NOTES_LOC || isRdp(t.loc)) return;
   const useCols = VIEW() === 'columns' && isPath(t.loc) && !t.q && !S.error;
   main.classList.toggle('mode-columns', useCols);
   if (S.error) return renderEmpty();
@@ -2101,6 +2374,8 @@ function track(loc){
   if (srv && !S.servers.some(x => samePath(x, srv))){ S.servers = [...S.servers, srv].slice(-30); renderSide(); }
 }
 function go(loc, opt = {}){
+  if (isRdp(loc)) return Promise.resolve(openRdp(loc.slice(RDP_LOC.length)));
+  if (isRdp(T().loc)) return Promise.resolve(newTabAt(loc)); // a folder from a remote desktop tab opens beside it
   const t = T();
   if (isPath(loc) && isPath(t.loc) && samePath(t.loc, loc) && !t.q && !opt.force) return;
   if (loc === t.loc && !t.q && !opt.force) return;
@@ -2919,6 +3194,7 @@ function settingsSections(){
     {id:'sidebar', label:'Sidebar', icon:'panel', desc:'What the left side shows, and which tools sit at its bottom.', rows:[
       r('Show Library', 'Recent folders, Starred and Recycle Bin.', sw(SET.showLibrary, 'data-toggle="showLibrary"'), 'recent starred recycle bin'),
       r('Show Tags', 'The colored tags you give files and folders.', sw(SET.showTags, 'data-toggle="showTags"'), 'colors labels'),
+      r('Show Remote desktops', 'Your saved remote desktop connections, by folder.', sw(SET.showRdp, 'data-toggle="showRdp"'), 'rdp remote desktop mstsc connections'),
       ...TOOLS.map(t => r(`${ic(t.icon)} ${esc(t.label)}`, 'Show this tool at the bottom of the sidebar.', sw((SET.sideTools || []).includes(t.id), `data-sidetool="${t.id}"`), 'tools sidebar pinned shortcut ' + t.label)),
     ]},
     {id:'deleting', label:'Deleting', icon:'trash', desc:'What happens when you delete.', rows:[
@@ -3112,7 +3388,7 @@ function openTool(id, ctx = {}){
 }
 function toolsMenu(){
   const r = $('#bTools').getBoundingClientRect();
-  showMenu(r.right - 240, r.bottom + 4, [{label:'Tools', header:true}, ...TOOLS.map(t => ({label:t.label, icon:t.icon, run:() => openTool(t.id)})), '-', {label:'Undo history', icon:'restore', kbd:'Ctrl+Shift+H', run:openUndoHistory}, {label:'All commands', icon:'cmd', kbd:'Ctrl+Shift+P', run:() => openPalette('>')}]);
+  showMenu(r.right - 240, r.bottom + 4, [{label:'Tools', header:true}, ...TOOLS.map(t => ({label:t.label, icon:t.icon, run:() => openTool(t.id)})), '-', {label:'Remote desktops', icon:'monitor', run:openRdpManager}, {label:'Undo history', icon:'restore', kbd:'Ctrl+Shift+H', run:openUndoHistory}, {label:'All commands', icon:'cmd', kbd:'Ctrl+Shift+P', run:() => openPalette('>')}]);
 }
 // Tools offered when right-clicking `es`.
 function toolItemsFor(es){
@@ -5469,7 +5745,7 @@ function allCommands(){
   const out = commands().map(c => ({...c, group:'Commands'}));
   const sortBy = [['name', 'Name'], ['modified', 'Date modified'], ['size', 'Size'], ['kind', 'Type']];
   // In the notes tab only the commands that make sense there.
-  if (T().loc !== NOTES_LOC){
+  if (!otherTab()){
     sortBy.forEach(([k, l]) => out.push({group:'Commands', label:`Sort by ${l.toLowerCase()}`, icon:'sort', run:() => act('sort', k)}));
     out.push({group:'Commands', label:'Split view: side by side', icon:'columns', run:() => splitPane('v')}, {group:'Commands', label:'Split view: top and bottom', icon:'list', run:() => splitPane('h')},
       {group:'Commands', label:'Refresh', icon:'refresh', kbd:'F5', run:() => act('refresh')}, {group:'Commands', label:'Type a path', icon:'open', kbd:'Ctrl+L', run:editPath},
@@ -5574,6 +5850,11 @@ async function goTyped(v){
 function act(name, arg, el){
   switch (name){
     case 'new-tag': editTag(null); break;
+    case 'rdp-add': editRdp(null, c => openRdp(c.id)); break;
+    case 'rdp-manage': openRdpManager(); break;
+    case 'rdp-connect': rdpConnect(T()); break;
+    case 'rdp-edit': { const c = rdpConn(arg); if (c) editRdp(c); } break;
+    case 'rdp-stop': { const k = rdpKey(T()), x = RDPS.get(k); if (x){ RDPS.delete(k); invoke('rdp_close', {key:x.hk}).catch(() => {}); } render(); } break;
     case 'connect-server': editPath(); { const i = $('#pathIn'); if (i){ i.value = '\\\\'; i.setSelectionRange(2, 2); } } break;
     case 'view': T().view = S.view = arg; if (!T().q) rememberView(T().loc, arg); persist(); render(); break;
     case 'preview': S.preview = !S.preview; persist(); render(); break;
@@ -5697,6 +5978,8 @@ $('#tabs').addEventListener('contextmenu', e => {
 $('#side').addEventListener('contextmenu', e => {
   const s = e.target.closest('.sitem'); if (!s) return;
   const loc = s.dataset.loc;
+  const rc = isRdp(loc) && rdpConn(loc.slice(RDP_LOC.length));
+  if (rc) return showMenu(e.clientX, e.clientY, rdpMenu(rc));
   const tg = loc && loc.startsWith('::tag:') && TAGS.find(t => t.id === loc.slice(6));
   if (tg) return showMenu(e.clientX, e.clientY, [{label:'Open', icon:'open', run:() => go(loc)}, {label:'Open in new tab', icon:'tab', run:() => newTabAt(loc)}, '-',
     {label:'Edit tag…', icon:'pencil', run:() => editTag(tg)}, {label:'New tag…', icon:'plus', run:() => editTag(null)}, '-',
@@ -5753,7 +6036,7 @@ function itemFrom(e){ const el = e.target.closest('.item'); return el && main.co
 // selection, and the browser drops dblclick when the element under the mouse changed between clicks.
 let lastClick = {key:null, t:0};
 main.addEventListener('click', e => {
-  if (T().loc === NOTES_LOC) return;
+  if (otherTab()) return;
   if (suppressClick || e.target.closest('[data-act]')) return;
   const key = itemFrom(e);
   if (!key){ if (!e.target.closest('.lhead, .more')){ S.sel.clear(); S.focus = null; renderSel(); } return; }
@@ -5784,7 +6067,7 @@ main.addEventListener('click', e => {
   S.focus = key; renderSel();
 });
 main.addEventListener('contextmenu', e => {
-  if (T().loc === NOTES_LOC) return;
+  if (otherTab()){ if (isRdp(T().loc)) e.preventDefault(); return; }
   e.preventDefault();
   const key = itemFrom(e);
   if (key && BY.has(key)){ if (!S.sel.has(key)){ S.sel = new Set([key]); S.anchor = key; } S.focus = key; renderSel(); itemMenu(e.clientX, e.clientY); }
@@ -5793,9 +6076,9 @@ main.addEventListener('contextmenu', e => {
 
 // Pointer drag: marquee on empty space, move/copy when dragging items
 let mq = null, pd = null, ghost = null, dropEl = null;
-main.addEventListener('mousedown', e => { if (e.button === 2 && T().loc !== NOTES_LOC) prefetchFor(e); });
+main.addEventListener('mousedown', e => { if (e.button === 2 && !otherTab()) prefetchFor(e); });
 main.addEventListener('mousedown', e => {
-  if (T().loc === NOTES_LOC) return;
+  if (otherTab()) return;
   if (e.button !== 0 || e.target.closest('.lhead, button, input, .more')) return;
   const key = itemFrom(e);
   if (key){ if (S.renaming !== key && BY.has(key)) pd = {x:e.clientX, y:e.clientY, key, started:false}; return; }
@@ -5957,7 +6240,7 @@ document.addEventListener('keydown', e => {
   if (k === 'F5'){ e.preventDefault(); S.cache.clear(); refresh({keep:true, again:true}); return; }
   if (menuOpen() && k === 'Escape'){ hideMenu(); return; }
   if (e.target.matches('input, textarea, select')) return;
-  if (T().loc === NOTES_LOC) return; // file shortcuts don't apply in the Notes tab
+  if (otherTab()) return; // file shortcuts don't apply in the Notes tab or a remote desktop tab
   if (ctrl && !e.shiftKey && k.toLowerCase() === 'z'){ e.preventDefault(); return undoRedo(false); }
   if (ctrl && (k.toLowerCase() === 'y' || (e.shiftKey && k.toLowerCase() === 'z'))){ e.preventDefault(); return undoRedo(true); }
   if (ctrl && e.shiftKey && k.toLowerCase() === 's'){ e.preventDefault(); return otherPane() ? closePane(1 - S.tabs[S.tab].active) : splitPane('v'); }
@@ -6146,7 +6429,8 @@ if (TAURI && TAURI.event) TAURI.event.listen('open-request', async ev => {
   if (innerWidth <= 1080) S.preview = false;
   render();
   if (!TAURI){ S.error = 'Files has to run as the desktop app to read your files. Start it with cargo run.'; render(); return; }
-  await Promise.all([loadPlaces(), loadDrives(), loadIdentities()]);
+  rdpWatch();
+  await Promise.all([loadPlaces(), loadDrives(), loadIdentities(), loadRdp()]);
   if (SET.start === 'home'){ const h = S.places.find(p => p.id === 'home'); if (h) S.tabs = [mkTab(h.path)]; }
   const req = await invoke('startup_request').catch(() => null);
   if (req) takeRequest(req);

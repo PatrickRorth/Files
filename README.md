@@ -292,6 +292,17 @@ Nothing readable is written to the PC.
 
 ## Tools
 
+### Remote desktop
+
+Remote desktops open in a tab, next to your folders. **Add remote desktop…** under Remote desktops in the sidebar:
+a name, the computer (`server01`, `server01.contoso.local:3390`), a folder to file it under, and how to sign in:
+Windows asks each time, as one of your identities (Settings → Identities), or with a password saved for this
+connection (kept in Windows Credential Manager, never in Files' own files). Copy and paste and this PC's drives
+can be passed through. **All remote desktops…** (also in the wrench menu) lists them by folder with search,
+star, edit, duplicate, move to folder, copy address and delete; right-click a folder to rename it. The remote screen
+is Windows' own Remote Desktop control, in a helper process: if it crashes, Files stays. It hides while a menu or
+window is open in Files.
+
 The wrench button in the toolbar, the command palette (Ctrl+K or Ctrl+Shift+P) and right-click → Tools open these:
 
 - **Check hash** — SHA-256, SHA-1, MD5 and SHA-512 of a file, match against a pasted hash, compare two files,

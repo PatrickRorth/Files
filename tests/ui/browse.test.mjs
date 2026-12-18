@@ -141,6 +141,39 @@ test('your own tags: make one, use it, rename it, keep it after a restart, delet
   assert.ok((await app.ev(side)).includes('Urgent'), 'the built-in tags are still there');
 });
 
+test('remote desktops: add one, open it in a tab, find it in the list, delete it', async () => {
+  const side = () => document.querySelector('#side').innerText;
+  await app.click('#side .sitem', {text:'Add remote desktop'});
+  await app.dialog('Add remote desktop');
+  await app.type('Lab server');
+  await app.ev(() => { document.querySelector('#rdpHost').value = 'lab01.example.test:3390'; document.querySelector('#rdpFolder').value = 'Lab'; });
+  await app.click('#rdpSave');
+  await app.noDialog();
+  // The window side is a stub here (app.mjs): the tab waits for a connection that never comes.
+  await app.until(() => /Connecting to Lab server/.test(document.querySelector('#main').innerText), 'the new connection open in a tab');
+  assert.match(await app.ev(() => document.querySelector('#tabs').innerText), /Lab server/);
+  assert.match(await app.ev(side), /Lab[\s\S]*Lab server/, 'in the sidebar, under its folder');
+  await app.click('#main [data-act="rdp-stop"]');
+  await app.until(() => !!document.querySelector('#main [data-act="rdp-connect"]'), 'a Connect button once stopped');
+  assert.match(await app.ev(() => document.querySelector('#main').innerText), /lab01\.example\.test:3390/);
+  await app.key('Ctrl+W');
+  await app.until(() => !document.querySelector('.app.rdp-mode'), 'the tab closed');
+  await app.quit();
+  await app.launch();
+  await app.until(() => /Lab server/.test(document.querySelector('#side').innerText), 'the connection after a restart');
+  await app.click('#side .sitem', {text:'All remote desktops'});
+  await app.dialog('Remote desktops');
+  assert.match(await app.ev(() => document.querySelector('#rdpList').innerText), /Lab[\s\S]*Lab server[\s\S]*Asks for a user name and password/);
+  await app.click('#rdpList [data-rmore]');
+  await app.click('.ctx .mi', {text:'Delete'});
+  await app.dialog('Delete “Lab server”');
+  await app.click('#mOk');
+  await app.until(() => !/Lab server/.test(document.querySelector('#side').innerText), 'the connection gone');
+  assert.match(await app.dialog('Remote desktops'), /No remote desktops yet/, 'the list empty');
+  await app.click('#toolClose');
+  await app.noDialog();
+});
+
 test('the folder size map shows a tree, a map, file types, age and the largest files', async () => {
   const txt = () => document.querySelector('#zRes').innerText;
   // Big enough for a box of its own: a folder of a few bytes next to 5 KB is thinner than a pixel.

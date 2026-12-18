@@ -415,3 +415,15 @@ Log:
     view on F:\Projekter\Files (2.7 GB, 8,258 files).
   - Not tested: a whole drive like C: (866k files: memory and how long the map takes to draw), dark mode, deleting
     from the map. Types and Age keep the numbers from the scan after something is deleted, until Scan again.
+- 2026-12-18: Remote desktop in a tab. Saved connections (`rdp.rs`, data_dir/rdp.json; a saved password in the vault
+  as `Files/Rdp/<id>`): name, computer[:port], folder, sign-in (ask / an identity / a saved password), clipboard,
+  drives, star. Sidebar group Remote desktops by folder, a list window (search, star, edit, duplicate, move, copy
+  address, delete, rename a folder). A tab is `::rdp:<id>`; the screen is MsRdpClient10 (mstscax) hosted by
+  `files.exe --rdp-host` as a child window of Files, one helper per tab; it hides in other tabs and while a menu,
+  window or the palette is open. Deleting an identity turns its connections to Ask. Restored tabs wait for Connect.
+  - Tested: a window test adds a connection, opens it in a tab (helper stubbed), stops, finds it after a restart in
+    the list and deletes it. The helper for real inside Files against an unreachable address: connecting, then
+    Windows' own error text (reason 516). Screenshots of the editor and the list.
+  - Not tested: a real RDP server (none here), so not yet: drawing above the page, sign-in, resizing, keyboard focus,
+    high DPI, a saved password or identity reaching the server.
+  - Skipped: .rdp import/export, gateway, multi-monitor, a reachability dot, RDP in split view.
